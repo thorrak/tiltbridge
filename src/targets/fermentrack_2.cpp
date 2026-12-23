@@ -150,6 +150,31 @@ bool dataSendHandler::send_to_fermentrack()
 }
 
 
+// Fermentrack returns a structured refusal with HTTP 400. Only a successful
+// HTTP request may report success, even if an error page says otherwise.
+static bool ft2_put(const char* url, const HeapBuffer& payload, JsonDocument& reply) {
+    HeapBuffer response = heap_buffer(FT2_RESPONSE_SIZE);
+    if (!payload || !response)
+        return false;
+
+    int16_t httpCode = 0;
+    const auto result = http_request(url, httpMethod::HTTP_PUT, payload.get(), response.get(),
+                                     FT2_RESPONSE_SIZE, HttpRequestOptions{}, &httpCode);
+    if (result != sendResult::success && httpCode != 400)
+        return false;
+    if (deserializeJson(reply, response.get()) || !reply["success"].is<bool>())
+        return false;
+
+    if (reply["success"].as<bool>())
+        return result == sendResult::success;
+
+    return reply["msg_code"].is<uint8_t>() && reply["msg_code"].as<uint8_t>() > 0;
+}
+
+static bool valid_credential(JsonString value, size_t capacity) {
+    return value && value.size() > 0 && value.size() < capacity && strlen(value.c_str()) == value.size();
+}
+
 /**
  * @brief Registers the device with Fermentrack 2.
  * 
@@ -205,55 +230,41 @@ bool register_with_fermentrack_2() {
         payload = json_to_heap(doc);
     }
 
-    HeapBuffer response = heap_buffer(FT2_RESPONSE_SIZE);
-    sendResult result = sendResult::failure;
-    if(payload && response)
-        result = http_request(url, httpMethod::HTTP_PUT, payload.get(), response.get(), FT2_RESPONSE_SIZE);
-
-    if(result != sendResult::success) {
+    // An earlier status error must not mask the result of a new registration.
+    fermentrackStatusError = fermentrackStatusErrorT::NO_ERROR;
+    JsonDocument reply;
+    if (!ft2_put(url, payload, reply)) {
         fermentrackRegistrationError = fermentrackRegErrorT::REGISTRATION_ENDPOINT_ERR;
-        Log.error("Error registering with Fermentrack 2\r\n");
+        Log.error("Invalid or missing Fermentrack 2 registration response.\r\n");
         return false;
     }
 
-    JsonDocument doc;
-    deserializeJson(doc, response.get());
-    Log.verbose("Fermentrack 2 registration response: %s\r\n", response.get());
+    if (!reply["success"].as<bool>()) {
+        const auto code = reply["msg_code"].as<uint8_t>();
+        fermentrackRegistrationError = code <= static_cast<uint8_t>(fermentrackRegErrorT::INVALID_API_KEY)
+            ? static_cast<fermentrackRegErrorT>(code) : fermentrackRegErrorT::REGISTRATION_ENDPOINT_ERR;
+        Log.warning("Fermentrack 2 registration refused with code %d.\r\n", code);
+        return true;
+    }
 
-
-    // response = {'success': True, 
-    // 'message': 'Device registered', 
-    // 'msg_code': 0, 
-    // 'device_id': device.id, 
-    // 'created': created}
-    if(doc["success"].is<bool>()) {
-        bool success = doc["success"].as<bool>();
-
-        if(success) {
-            // We successfully set the device ID & API key
-            fermentrackRegistrationError = fermentrackRegErrorT::NO_ERROR;
-            strlcpy(config.fermentrackDeviceID, doc[Fermentrack2SettingsKeys::deviceID].as<const char *>(), sizeof(config.fermentrackDeviceID));
-            strlcpy(config.fermentrackAPIKey, doc[Fermentrack2SettingsKeys::apiKey].as<const char *>(), sizeof(config.fermentrackAPIKey));
-            config.fermentrackUsername[0] = '\0';  // Clear the username since we now have the apiKey
-
-            // Store the updated settings
-            config.save();
-
-            Log.notice("Fermentrack 2 registration successful. Device ID: %s\r\n", config.fermentrackDeviceID);
-
-        } else {
-            // We didn't set the device ID (we were unable to register). Set an error code.
-            fermentrackRegistrationError = (fermentrackRegErrorT) doc["msg_code"].as<uint8_t>();
-            Log.warning("Fermentrack 2 registration failed with error code %d\r\n", fermentrackRegistrationError);
-        }
-    } else {
-        // Invalid response
+    // Validate both before changing either. Leave the username intact for a retry.
+    const auto deviceID = reply[Fermentrack2SettingsKeys::deviceID].as<JsonString>();
+    const auto apiKey = reply[Fermentrack2SettingsKeys::apiKey].as<JsonString>();
+    if (!valid_credential(deviceID, sizeof(config.fermentrackDeviceID)) ||
+        !valid_credential(apiKey, sizeof(config.fermentrackAPIKey))) {
         fermentrackRegistrationError = fermentrackRegErrorT::REGISTRATION_ENDPOINT_ERR;
-    } 
+        Log.error("Invalid credentials in Fermentrack 2 registration response.\r\n");
+        return false;
+    }
 
+    strlcpy(config.fermentrackDeviceID, deviceID.c_str(), sizeof(config.fermentrackDeviceID));
+    strlcpy(config.fermentrackAPIKey, apiKey.c_str(), sizeof(config.fermentrackAPIKey));
+    config.fermentrackUsername[0] = '\0';
+    config.save();
+    fermentrackRegistrationError = fermentrackRegErrorT::NO_ERROR;
+    Log.notice("Fermentrack 2 registration successful. Device ID: %s\r\n", config.fermentrackDeviceID);
     return true;
 }
-
 
 
 bool send_status_to_fermentrack_2() {
@@ -285,51 +296,25 @@ bool send_status_to_fermentrack_2() {
         payload = json_to_heap(doc);
     }
 
-    if(payload)
-        Log.info("Sending payload to Fermentrack 2: %s\r\n", payload.get());
-
-    HeapBuffer response = heap_buffer(FT2_RESPONSE_SIZE);
-    sendResult result = sendResult::failure;
-    if(payload && response)
-        result = http_request(url, httpMethod::HTTP_PUT, payload.get(), response.get(), FT2_RESPONSE_SIZE);
-
-    // If we failed to send the data, set an error code
-    if(result != sendResult::success) {
+    JsonDocument reply;
+    if (!ft2_put(url, payload, reply)) {
         fermentrackStatusError = fermentrackStatusErrorT::STATUS_ENDPOINT_ERR;
-        Log.error("Error sending status to Fermentrack 2\r\n");
+        Log.error("Invalid or missing Fermentrack 2 status response.\r\n");
         return false;
     }
 
-    JsonDocument doc;
-    deserializeJson(doc, response.get());
-    Log.verbose("Fermentrack 2 status response: %s\r\n", response.get());
-
-    if(doc["success"].is<bool>()) {
-        bool success = doc["success"].as<bool>();
-
-        if(success) {
-            // We successfully sent the device status — clear any prior error
-            // so a recovered connection isn't reported as a connection failure.
-            fermentrackStatusError = fermentrackStatusErrorT::NO_ERROR;
-            Log.verbose("Fermentrack 2 status successfully sent. Device ID: %s\r\n", config.fermentrackDeviceID);
-
-            // Check if there are messages to retrieve
-            if(doc["has_messages"].is<bool>()) {
-                fermentrackMessageFlags.hasMessages = doc["has_messages"].as<bool>();
-                if(fermentrackMessageFlags.hasMessages) {
-                    Log.info("Fermentrack 2 has messages for this device\r\n");
-                }
-            }
-        } else {
-            // We didn't succeed (something happened on Fermentrack's end)
-            fermentrackStatusError = (fermentrackStatusErrorT) doc["msg_code"].as<uint8_t>();
-            Log.warning("Fermentrack 2 status failed to send with error code %d\r\n", fermentrackStatusError);
-        }
-    } else {
-        // Invalid response
-        fermentrackStatusError = fermentrackStatusErrorT::STATUS_ENDPOINT_ERR;
+    if (!reply["success"].as<bool>()) {
+        const auto code = reply["msg_code"].as<uint8_t>();
+        fermentrackStatusError = code <= static_cast<uint8_t>(fermentrackStatusErrorT::RATE_LIMIT)
+            ? static_cast<fermentrackStatusErrorT>(code) : fermentrackStatusErrorT::STATUS_ENDPOINT_ERR;
+        Log.warning("Fermentrack 2 status refused with code %d.\r\n", code);
+        return true;
     }
 
+    fermentrackStatusError = fermentrackStatusErrorT::NO_ERROR;
+    fermentrackMessageFlags.hasMessages = reply["has_messages"] | false;
+    if (fermentrackMessageFlags.hasMessages)
+        Log.info("Fermentrack 2 has messages for this device\r\n");
     return true;
 }
 
