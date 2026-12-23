@@ -2,6 +2,8 @@
 #define SEND_JSON_STR_H
 
 #include <stddef.h>
+#include <stdlib.h>
+#include <memory>
 #include <esp_http_client.h>
 #include <esp_wifi.h>
 #include <esp_netif.h>
@@ -69,6 +71,21 @@ enum class httpMethod {
     HTTP_GET,
     HTTP_DELETE
 };
+
+
+// =============================================================================
+// Heap Buffers
+// =============================================================================
+// The send functions run on loopTask, and the HTTP client and TLS need most of
+// its stack. Keep messages and responses in these rather than in local arrays.
+struct HeapBufferDeleter {
+    void operator()(char* buffer) const { free(buffer); }
+};
+using HeapBuffer = std::unique_ptr<char[], HeapBufferDeleter>;
+
+// Both return nullptr if there isn't enough memory
+HeapBuffer heap_buffer(size_t size);                            // Starts as an empty string
+HeapBuffer json_to_heap(const ArduinoJson::JsonDocument& doc);  // Exactly as large as the message
 
 
 // =============================================================================

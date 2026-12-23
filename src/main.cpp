@@ -209,7 +209,7 @@ extern "C" void app_main(void) {
     xTaskCreatePinnedToCore(
         loopTask,       // Task function
         "loopTask",     // Task name
-        8192,           // Stack size (bytes)
+        10240,          // Stack size (bytes). Most sends use under 4 KB, so this leaves room for TLS
         nullptr,        // Task parameters
         1,              // Priority
         nullptr,        // Task handle

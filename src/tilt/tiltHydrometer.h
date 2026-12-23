@@ -6,9 +6,6 @@
 #include <NimBLEAddress.h>
 #include <ArduinoJson.h>
 
-#define TILT_DATA_SIZE 477 // JSON size of a Tilt
-#define TILT_ALL_DATA_SIZE (TILT_DATA_SIZE * TILT_COLORS + 71) // JSON size of 8 Tilts
-
 
 // Internally, we keep track of the Tilt colors by index
 #define TILT_COLOR_RED    0

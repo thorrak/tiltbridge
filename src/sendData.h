@@ -65,8 +65,9 @@ struct SendTargetStatus {
 #define BREWSTATUS_MIN_URL_LENGTH 12
 #define GSCRIPTS_MIN_URL_LENGTH 24
 #define GSCRIPTS_MIN_EMAIL_LENGTH 7
-#define GSHEETS_JSON 512
+#define GSHEETS_RESPONSE_SIZE 1024
 #define INFLUXDB_MIN_URL_LENGTH 12
+#define INFLUXDB_DATA_SIZE 2048
 
 // This is me being lazy and simplifying the reuse of code. The formats for Brewer's
 // Friend and Brewfather are basically the same so I'm combining them together

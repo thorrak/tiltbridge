@@ -482,7 +482,6 @@ bool dataSendHandler::send_to_google()
         send_lock = true;
 
         JsonDocument payload;
-        char payload_string[GSHEETS_JSON];
         JsonDocument retval;
         int numSent = 0;
 
@@ -514,27 +513,31 @@ bool dataSendHandler::send_to_google()
                     payload["Email"] = config.scriptsEmail; // The gmail email address associated with the script on google
                     payload["tzOffset"] = config.TZoffset;
 
-                    serializeJson(payload, payload_string);
+                    attempted = true;
+                    HeapBuffer payload_string = json_to_heap(payload);
+                    HeapBuffer response = heap_buffer(GSHEETS_RESPONSE_SIZE);
                     payload.clear();
+                    if (!payload_string || !response) {
+                        result = false;
+                        continue;
+                    }
 
                     Log.verbose("Sending the following payload to Google Sheets (%s):\r\n\t\t%s\r\n",
-                               tilt_color_names[th.m_color], payload_string);
+                               tilt_color_names[th.m_color], payload_string.get());
 
                     // Use unified http_request with response buffer to get doclongurl
-                    char response[1024];
                     HttpRequestOptions options;
                     options.contentType = content_json;
                     options.skipCertValidation = true;
                     options.timeoutMs = 10000;  // 10 second timeout - Google Scripts can be slow
 
-                    attempted = true;
                     sendResult sendRes = http_request(config.scriptsURL, httpMethod::HTTP_POST,
-                                                      payload_string, response, sizeof(response), options, &httpCode);
+                                                      payload_string.get(), response.get(), GSHEETS_RESPONSE_SIZE, options, &httpCode);
 
                     if (sendRes == sendResult::success) {
                         // POST success - parse response for doclongurl
-                        Log.verbose("HTTP Response: 200\r\nFull Response:\r\n\t%s\r\n", response);
-                        deserializeJson(retval, response);
+                        Log.verbose("HTTP Response: 200\r\nFull Response:\r\n\t%s\r\n", response.get());
+                        deserializeJson(retval, response.get());
 
                         if(strcmp(config.gsheets_config[th.m_color].link, retval["doclongurl"].as<const char *>()) != 0) {
                             Log.verbose("Storing new doclongurl: %s.\r\n", retval["doclongurl"].as<const char *>());
@@ -546,7 +549,7 @@ bool dataSendHandler::send_to_google()
                     } else {
                         // Post generated an error
                         Log.error("Google send to %s Tilt failed. Response:\r\n%s\r\n",
-                            tilt_color_names[th.m_color], response);
+                            tilt_color_names[th.m_color], response.get());
                         result = false;
                     }
 
@@ -586,9 +589,8 @@ bool dataSendHandler::send_to_influxdb()
                      config.influxdbURL, config.influxdbOrg, config.influxdbBucket);
 
             // Build line protocol data
-            char lineData[2048];
+            HeapBuffer lineData = heap_buffer(INFLUXDB_DATA_SIZE);
             size_t lineDataLen = 0;
-            lineData[0] = '\0';
 
             tilt_scanner.drop_expired_tilts();
             for(tiltHydrometer & th : tilt_scanner.m_tilt_devices) {
@@ -609,8 +611,8 @@ bool dataSendHandler::send_to_influxdb()
                         gravity, temp, config.tempUnit, battery_str);
 
                 // Append to lineData if there's room
-                if (lineDataLen + lineLen < sizeof(lineData) - 1) {
-                    strlcat(lineData, line, sizeof(lineData));
+                if (lineData && lineDataLen + lineLen < INFLUXDB_DATA_SIZE - 1) {
+                    strlcat(lineData.get(), line, INFLUXDB_DATA_SIZE);
                     lineDataLen += lineLen;
                 }
             }
@@ -629,7 +631,7 @@ bool dataSendHandler::send_to_influxdb()
 
                 // Send the data
                 int16_t httpCode = 0;
-                sendResult sendRes = http_request(writeURL, httpMethod::HTTP_POST, lineData, nullptr, 0, options, &httpCode);
+                sendResult sendRes = http_request(writeURL, httpMethod::HTTP_POST, lineData.get(), nullptr, 0, options, &httpCode);
 
                 if (sendRes == sendResult::success) {
                     Log.notice("Completed send to InfluxDB.\r\n");
