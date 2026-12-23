@@ -68,7 +68,7 @@
               <template #FieldDescription>{{ $t('cloud_config.mqtt.mqtt_topic_desc') }}</template>
             </TextField>
 
-            <TextField v-model="mqttPushEvery" placeholder="30">
+            <TextField v-model="mqttPushEvery" type="number" min="1" max="65535" required placeholder="30">
               <template #FieldName>{{ $t('cloud_config.mqtt.mqtt_push_every') }}</template>
               <template #FieldDescription>{{ $t('cloud_config.mqtt.mqtt_push_every_desc') }}</template>
             </TextField>
@@ -126,7 +126,7 @@ async function submitForm() {
       mqttUsername.value,
       mqttPassword.value,
       mqttTopic.value,
-      mqttPushEvery.value
+      Number(mqttPushEvery.value)
   );
 
   loader.hide();

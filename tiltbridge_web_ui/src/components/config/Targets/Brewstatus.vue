@@ -31,7 +31,7 @@
             </TextField>
 
             <!-- Brewstatus Push Frequency Field -->
-            <TextField v-model="brewstatusPushEvery" placeholder="300">
+            <TextField v-model="brewstatusPushEvery" type="number" min="1" max="65535" required placeholder="300">
               <template #FieldName>{{ $t('cloud_config.brewstatus.push_frequency') }}</template>
               <template #FieldDescription>{{ $t('cloud_config.brewstatus.push_frequency_desc') }}</template>
             </TextField>
@@ -81,7 +81,7 @@ async function submitForm() {
 
   let loader = $loading.show({});
 
-  configStore.updateBrewstatusConfig(brewstatusURL.value, parseInt(brewstatusPushEvery.value)).then(() => {
+  configStore.updateBrewstatusConfig(brewstatusURL.value, Number(brewstatusPushEvery.value)).then(() => {
     updateCachedSettings();
     loader.hide();
     updateSuccessful.value = !configStore.configUpdateError;  // configUpdateError is inverted from what we want here

@@ -108,12 +108,17 @@ void dataSendHandler::createTimers() {
 }
 
 void dataSendHandler::startTimer(TimerHandle_t timer, uint32_t periodSeconds) {
-    if (timer != nullptr) {
-        // Stop the timer first (without triggering callback) to ensure clean restart
-        xTimerStop(timer, 0);
-        // Change period and start - xTimerChangePeriod implicitly starts the timer
-        xTimerChangePeriod(timer, pdMS_TO_TICKS(periodSeconds * 1000), 0);
+    if (!timer) return;
+    const TickType_t ticks = sendTimerTicks(periodSeconds);
+    if (!ticks) {
+        Log.error("Invalid send interval for %s.\r\n", pcTimerGetName(timer));
+        return;
     }
+    // xTimerChangePeriod also restarts an active timer.
+    if (xTimerChangePeriod(timer, ticks, 0) == pdPASS)
+        Log.verbose("Send timer %s: %l ticks\r\n", pcTimerGetName(timer), (long)ticks);
+    else
+        Log.error("Failed to schedule %s.\r\n", pcTimerGetName(timer));
 }
 
 void dataSendHandler::init()

@@ -9,6 +9,12 @@
 #include "tilt/tiltHydrometer.h"
 #include "targets/send_json_str.h"
 
+// pdMS_TO_TICKS(seconds * 1000) overflows its intermediate product at
+// 4295 seconds on a 1 kHz build. Convert whole seconds directly to ticks.
+constexpr TickType_t sendTimerTicks(uint32_t seconds) {
+    return seconds <= portMAX_DELAY / configTICK_RATE_HZ ? seconds * configTICK_RATE_HZ : 0;
+}
+
 // Send target identifiers for error tracking
 enum SendTargetID : uint8_t {
     TARGET_LEGACY_FERMENTRACK = 0,

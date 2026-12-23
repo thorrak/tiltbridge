@@ -65,13 +65,13 @@ static void sendNowInfluxdbCallback(TimerHandle_t xTimer) { data_sender.send_inf
 
 // Helper to start a send-now timer (creates if needed, then starts)
 static void startSendNowTimer(TimerHandle_t& timer, const char* name, TimerCallbackFunction_t callback, uint32_t delaySecs) {
+    const TickType_t ticks = sendTimerTicks(delaySecs);
+    if (!ticks) return;
     if (timer == nullptr) {
-        timer = xTimerCreate(name, pdMS_TO_TICKS(delaySecs * 1000), pdFALSE, nullptr, callback);
-    } else {
-        xTimerChangePeriod(timer, pdMS_TO_TICKS(delaySecs * 1000), 0);
+        timer = xTimerCreate(name, ticks, pdFALSE, nullptr, callback);
     }
     if (timer != nullptr) {
-        xTimerStart(timer, 0);
+        xTimerChangePeriod(timer, ticks, 0);
     }
 }
 
@@ -319,19 +319,16 @@ static bool processFermentrackSettings(const JsonDocument& json, bool triggerUps
     bool update_ft2 = false;
 
     if (json[FermentrackSettings::legacyFermentrackPushEvery].is<uint16_t>()) {
+        const auto interval = SendIntervals::legacyFermentrack.read(json[FermentrackSettings::legacyFermentrackPushEvery]);
+        if (!interval) return false;
+
         Log.info("Received legacy fermentrack settings.\r\n");
         update_legacy = true;
 
         if(!updateJsonSetting(json, FermentrackSettings::legacyFermentrackURL, config.legacyFermentrackURL, 256))
             failCount++;
 
-        if(!updateJsonSetting(json, FermentrackSettings::legacyFermentrackPushEvery, config.legacyFermentrackPushEvery))
-            failCount++;
-        if(config.legacyFermentrackPushEvery < 30 || config.legacyFermentrackPushEvery > 43200) {
-            Log.warning("Settings update error, [legacyFermentrackPushEvery]:(%d) not valid.\r\n", config.legacyFermentrackPushEvery);
-            config.legacyFermentrackPushEvery = 30;
-            failCount++;
-        }
+        if (!failCount) config.legacyFermentrackPushEvery = interval;
     } else {
         Log.info("Received FT2 settings.\r\n");
         update_ft2 = true;
@@ -479,57 +476,59 @@ static bool processGrainfatherSettings(const JsonDocument& json, bool triggerUps
 }
 
 static bool processBrewstatusSettings(const JsonDocument& json, bool triggerUpstreamUpdate) {
+    const auto interval = SendIntervals::standard.read(json[BrewstatusSettings::brewstatusPushEvery]);
+    if (!interval) return false;
+
     uint8_t failCount = 0;
 
     if(!updateJsonSetting(json, BrewstatusSettings::brewstatusURL, config.brewstatusURL, 256))
         failCount++;
-    if(strlen(config.brewstatusURL) > 11)
-        startSendNowTimer(sendNowBrewStatusTimer, "SendBrewStatus", sendNowBrewStatusCallback, 5);
-
-    if(!updateJsonSetting(json, BrewstatusSettings::brewstatusPushEvery, config.brewstatusPushEvery))
-        failCount++;
+    if (!failCount) config.brewstatusPushEvery = interval;
 
     if(failCount > 0) {
         Log.error("Error: Invalid Brewstatus configuration.\r\n");
     } else if (!config.save()) {
         Log.error("Error: Unable to save Brewstatus configuration data.\r\n");
         failCount++;
+    } else if (strlen(config.brewstatusURL) > 11) {
+        startSendNowTimer(sendNowBrewStatusTimer, "SendBrewStatus", sendNowBrewStatusCallback, 5);
     }
 
     return failCount == 0;
 }
 
 static bool processTaplistioSettings(const JsonDocument& json, bool triggerUpstreamUpdate) {
+    const auto interval = SendIntervals::standard.read(json[TaplistioSettings::taplistioPushEvery]);
+    if (!interval) return false;
+
     uint8_t failCount = 0;
 
     if(!updateJsonSetting(json, TaplistioSettings::taplistioURL, config.taplistioURL, 256))
         failCount++;
-    if(strlen(config.taplistioURL) > 11)
-        startSendNowTimer(sendNowTaplistioTimer, "SendTaplistio", sendNowTaplistioCallback, 5);
-
-    if(!updateJsonSetting(json, TaplistioSettings::taplistioPushEvery, config.taplistioPushEvery))
-        failCount++;
+    if (!failCount) config.taplistioPushEvery = interval;
 
     if(failCount > 0) {
         Log.error("Error: Invalid Taplist.io configuration.\r\n");
     } else if (!config.save()) {
         Log.error("Error: Unable to save Taplist.io configuration data.\r\n");
         failCount++;
+    } else if (strlen(config.taplistioURL) > 11) {
+        startSendNowTimer(sendNowTaplistioTimer, "SendTaplistio", sendNowTaplistioCallback, 5);
     }
 
     return failCount == 0;
 }
 
 static bool processMqttSettings(const JsonDocument& json, bool triggerUpstreamUpdate) {
+    const auto interval = SendIntervals::standard.read(json[MQTTSettings::mqttPushEvery]);
+    if (!interval) return false;
+
     uint8_t failCount = 0;
 
     if(!updateJsonSetting(json, MQTTSettings::mqttBrokerHost, config.mqttBrokerHost, sizeof(config.mqttBrokerHost)))
         failCount++;
 
     if(!updateJsonSetting(json, MQTTSettings::mqttBrokerPort, config.mqttBrokerPort))
-        failCount++;
-
-    if(!updateJsonSetting(json, MQTTSettings::mqttPushEvery, config.mqttPushEvery))
         failCount++;
 
     if(!updateJsonSetting(json, MQTTSettings::mqttUsername, config.mqttUsername, sizeof(config.mqttUsername)))
@@ -540,21 +539,25 @@ static bool processMqttSettings(const JsonDocument& json, bool triggerUpstreamUp
 
     if(!updateJsonSetting(json, MQTTSettings::mqttTopic, config.mqttTopic, sizeof(config.mqttTopic)))
         failCount++;
-
-    http_server.mqtt_init_rqd = true;
-    startSendNowTimer(sendNowMqttTimer, "SendMQTT", sendNowMqttCallback, 5);
+    if (!failCount) config.mqttPushEvery = interval;
 
     if(failCount > 0) {
         Log.error("Error: Invalid MQTT configuration.\r\n");
     } else if (!config.save()) {
         Log.error("Error: Unable to save MQTT configuration data.\r\n");
         failCount++;
+    } else {
+        http_server.mqtt_init_rqd = true;
+        startSendNowTimer(sendNowMqttTimer, "SendMQTT", sendNowMqttCallback, 5);
     }
 
     return failCount == 0;
 }
 
 static bool processInfluxdbSettings(const JsonDocument& json, bool triggerUpstreamUpdate) {
+    const auto interval = SendIntervals::influxdb.read(json[InfluxDBSettings::influxdbPushEvery]);
+    if (!interval) return false;
+
     uint8_t failCount = 0;
 
     if(!updateJsonSetting(json, InfluxDBSettings::influxdbURL, config.influxdbURL, sizeof(config.influxdbURL)))
@@ -565,17 +568,15 @@ static bool processInfluxdbSettings(const JsonDocument& json, bool triggerUpstre
         failCount++;
     if(!updateJsonSetting(json, InfluxDBSettings::influxdbBucket, config.influxdbBucket, sizeof(config.influxdbBucket)))
         failCount++;
-    if(!updateJsonSetting(json, InfluxDBSettings::influxdbPushEvery, config.influxdbPushEvery))
-        failCount++;
-
-    if(strlen(config.influxdbURL) > INFLUXDB_MIN_URL_LENGTH)
-        startSendNowTimer(sendNowInfluxdbTimer, "SendInfluxDB", sendNowInfluxdbCallback, 5);
+    if (!failCount) config.influxdbPushEvery = interval;
 
     if(failCount > 0) {
         Log.error("Error: Invalid InfluxDB configuration.\r\n");
     } else if (!config.save()) {
         Log.error("Error: Unable to save InfluxDB configuration data.\r\n");
         failCount++;
+    } else if (strlen(config.influxdbURL) > INFLUXDB_MIN_URL_LENGTH) {
+        startSendNowTimer(sendNowInfluxdbTimer, "SendInfluxDB", sendNowInfluxdbCallback, 5);
     }
 
     return failCount == 0;
