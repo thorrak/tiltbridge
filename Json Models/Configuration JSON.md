@@ -13,7 +13,6 @@
     "TZoffset":-14,
     "tempUnit":"FF",
     "smoothFactor":9999,
-    "applyCalibration":false,
     "tempCorrect":false,
     "cal_red_degree":-99,
     "cal_red_x0":-999.999,
@@ -108,7 +107,6 @@ doc["update_spiffs"] = false;
 doc["TZoffset"] = -14;
 doc["tempUnit"] = "FF";
 doc["smoothFactor"] = 9999;
-doc["applyCalibration"] = false;
 doc["tempCorrect"] = false;
 doc["cal_red_degree"] = -99;
 doc["cal_red_x0"] = -999.999;
@@ -212,7 +210,6 @@ bool update_spiffs = doc["update_spiffs"]; // false
 int TZoffset = doc["TZoffset"]; // -14
 const char* tempUnit = doc["tempUnit"]; // "FF"
 int smoothFactor = doc["smoothFactor"]; // 9999
-bool applyCalibration = doc["applyCalibration"]; // false
 bool tempCorrect = doc["tempCorrect"]; // false
 int cal_red_degree = doc["cal_red_degree"]; // -99
 float cal_red_x0 = doc["cal_red_x0"]; // -999.999

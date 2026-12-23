@@ -11,11 +11,13 @@ but can be configured or disabled in the TiltBridge settings portal if desired. 
 calibration equation that can be applied to the gravity readings sent by the Tilt Hydrometer by entering a list of 
 known gravity values and their corresponding Tilt Hydrometer readings.
 
-Once a calibration equation has been entered, it is applied to all readings for a given Tilt displayed or sent by 
-the TiltBridge.
+TiltBridge always applies the saved equation for each color to new readings. The default equation leaves
+gravity unchanged. Legacy Fermentrack receives uncalibrated gravity so it can apply its own equation.
+Fermentrack 2 receives both values.
 
-
-.. todo:: Add a section on temperature correction
+Temperature correction is a separate setting. To enable it, send a ``PUT`` request to
+``/api/settings/calibration/`` with ``{"tempCorrect": true}``. Use ``false`` to disable it.
+Changing this setting leaves your calibration equation and points intact.
 
 
 Calibration
@@ -53,8 +55,8 @@ go to the calibration panel, and then click on the text in the "New Calibration 
 where you can enter the equation coefficients.
 
 Once you have entered the appropriate coefficients, click the "Save" button to save the calibration equation to
-the TiltBridge.
-
+the TiltBridge. Saving a new equation leaves your calibration points available for future use.
+Resetting WiFi also preserves both the points and the equation. A factory reset removes both for all colors.
 
 
 Gravity Smoothing

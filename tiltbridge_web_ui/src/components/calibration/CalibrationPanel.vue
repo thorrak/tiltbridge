@@ -486,8 +486,8 @@ async function saveManualCoefficients(coefficients) {
   // Save the manually entered coefficients to the device
   await calibrationStore.saveCalibrationCoefficients(colorNumber.value, coefficients);
   
-  // Clear any existing calibration points since we're using manual coefficients
-  calibrationStore.calibrationPoints = [];
+  // Saving an equation leaves the device's calibration points intact.
+  await calibrationStore.loadCalibrationPoints(colorNumber.value);
   
   // Refresh the coefficients from the device to update the "original" coefficients
   await calibrationStore.getCalibrationCoefficients(colorNumber.value).then((coeffs) => {

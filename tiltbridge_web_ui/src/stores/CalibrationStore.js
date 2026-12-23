@@ -19,7 +19,7 @@ export const useCalibrationStore = defineStore("CalibrationStore", () => {
 
     async function loadCalibrationPoints(color) {
         try {
-            const response = await fetch(`/conf/${color}-cal.json`);
+            const response = await fetch(`/conf/${color}-cal.json`, { cache: 'no-store' });
             if (response.ok) {
                 const data = await response.json();
                 calibrationPoints.value = data || [];

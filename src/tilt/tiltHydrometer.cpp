@@ -167,23 +167,17 @@ bool tiltHydrometer::set_values(uint16_t i_temp, uint16_t i_grav, uint8_t i_tx_p
 
 #if PRINT_GRAV_UPDATES == 1
     char value[7];
-    sprintf(value, "%.4f", d_grav);
+    snprintf(value, sizeof(value), "%.4f", smoothed_d_grav);
     Log.verbose("%s Tilt gravity = %s\r\n", tilt_color_names[m_color], value);
 #endif
 
-    if (true) {
-    // if (config.applyCalibration) {
-        smoothed_cal_d_grav = apply_calibration(smoothed_d_grav);
+    // The default equation is the identity, so each color always uses its saved coefficients.
+    smoothed_cal_d_grav = apply_calibration(smoothed_d_grav);
 
 #if PRINT_GRAV_UPDATES == 1
-        char calvalue[7];
-        sprintf(calvalue, "%.4f", d_grav);
-        Log.verbose("%s Tilt calibration corrected gravity = %s\r\n", tilt_color_names[m_color], calvalue);
+    snprintf(value, sizeof(value), "%.4f", smoothed_cal_d_grav);
+    Log.verbose("%s Tilt calibration corrected gravity = %s\r\n", tilt_color_names[m_color], value);
 #endif
-    } else {
-        // If we are not applying calibration, we still want to log the raw gravity value
-        smoothed_cal_d_grav = smoothed_d_grav;
-    }
 
     if (config.tempCorrect) {
         const double ref_temp = 60.0;
@@ -191,9 +185,8 @@ bool tiltHydrometer::set_values(uint16_t i_temp, uint16_t i_grav, uint8_t i_tx_p
         smoothed_d_grav = smoothed_d_grav * ((1.00130346 - 0.000134722124 * d_temp + 0.00000204052596 * d_temp * d_temp - 0.00000000232820948 * d_temp * d_temp * d_temp) / (1.00130346 - 0.000134722124 * ref_temp + 0.00000204052596 * ref_temp * ref_temp - 0.00000000232820948 * ref_temp * ref_temp * ref_temp));
 
 #if PRINT_GRAV_UPDATES == 1
-        char calvalue[6];
-        sprintf(calvalue, "%.4f", smoothed_cal_d_grav);
-        Log.verbose("%s Tilt temperature corrected gravity = %s\r\n", tilt_color_names[m_color], calvalue);
+        snprintf(value, sizeof(value), "%.4f", smoothed_cal_d_grav);
+        Log.verbose("%s Tilt temperature corrected gravity = %s\r\n", tilt_color_names[m_color], value);
 #endif
     }
 

@@ -18,7 +18,6 @@ export const useConfigStore = defineStore("ConfigStore", () => {
     const tempUnit = ref("F");
     const smoothFactor = ref(0);
     const gravityUnit = ref("SG");
-    const applyCalibration = ref(false);
     const tempCorrect = ref(false);
 
     const brewstatusURL = ref("");
@@ -108,7 +107,6 @@ export const useConfigStore = defineStore("ConfigStore", () => {
             tempUnit.value = response.tempUnit;
             smoothFactor.value = response.smoothFactor;
             gravityUnit.value = response.gravityUnit || "SG";
-            applyCalibration.value = response.applyCalibration;
             tempCorrect.value = response.tempCorrect;
             fermentrackUrl.value = response.legacyFermentrackURL;
             fermentrackPushFrequency.value = response.legacyFermentrackPushEvery;
@@ -202,7 +200,6 @@ export const useConfigStore = defineStore("ConfigStore", () => {
         tempUnit.value = "F";
         smoothFactor.value = 0;
         gravityUnit.value = "SG";
-        applyCalibration.value = false;
         tempCorrect.value = false;
         brewstatusURL.value = "";
         brewstatusPushEvery.value = 0;
@@ -483,7 +480,6 @@ export const useConfigStore = defineStore("ConfigStore", () => {
         tempUnit,
         smoothFactor,
         gravityUnit,
-        applyCalibration,
         tempCorrect,
         brewstatusURL,
         brewstatusPushEvery,

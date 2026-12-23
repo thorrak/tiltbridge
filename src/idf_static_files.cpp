@@ -15,6 +15,7 @@
 
 #include "embedded_ui.h"
 #include "filesystem.h"
+#include "tilt/tiltHydrometer.h"
 
 static const char *TAG = "idf_static";
 
@@ -89,9 +90,9 @@ static void set_static_headers(httpd_req_t *req, const char *file_path, bool gzi
         httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
     }
 
-    char cache_control[32];
-    snprintf(cache_control, sizeof(cache_control), "max-age=%d", STATIC_CACHE_MAX_AGE);
-    httpd_resp_set_hdr(req, "Cache-Control", cache_control);
+    // ESP-IDF keeps the header pointer until the response is sent.
+    httpd_resp_set_hdr(req, "Cache-Control",
+                       strncmp(file_path, "conf/", 5) == 0 ? "no-store" : STATIC_CACHE_CONTROL);
 }
 
 /**
@@ -214,12 +215,36 @@ esp_err_t idf_static_serve_file(httpd_req_t *req, const char *file_path) {
     return ESP_OK;
 }
 
+// Vue accepts /calibrate/:color with or without a trailing slash. Only
+// match a complete color name so missing assets still give a real 404.
+static bool is_calibration_route(const char *path) {
+    constexpr char prefix[] = "calibrate/";
+    if (strncmp(path, prefix, sizeof(prefix) - 1) != 0) {
+        return false;
+    }
+    const char *color = path + sizeof(prefix) - 1;
+    size_t len = strcspn(color, "?");
+    if (len && color[len - 1] == '/') {
+        --len;
+    }
+    for (int i = 0; i < TILT_COLORS; ++i) {
+        if (strlen(api_color_names[i]) == len && strncasecmp(color, api_color_names[i], len) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 esp_err_t idf_static_handler(httpd_req_t *req) {
     const char *uri = req->uri;
 
     // Skip leading slash
     if (uri[0] == '/') {
         uri++;
+    }
+
+    if (is_calibration_route(uri)) {
+        return idf_static_spa_handler(req);
     }
 
     // Default to index.html for root
@@ -230,6 +255,10 @@ esp_err_t idf_static_handler(httpd_req_t *req) {
     // Try to serve the file
     esp_err_t ret = idf_static_serve_file(req, uri);
     if (ret != ESP_OK) {
+        // The first point added for a color creates its file.
+        if (strncmp(uri, "conf/", 5) == 0) {
+            httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        }
         return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "File not found");
     }
 

@@ -260,8 +260,7 @@ JsonDocument Config::to_json() {
     obj["tempUnit"] = tempUnit;
     obj[GeneralSettings::gravityUnit] = gravityUnit;
     obj["smoothFactor"] = smoothFactor;
-    obj["applyCalibration"] = applyCalibration;
-    obj["tempCorrect"] = tempCorrect;
+    obj[CalibrationKeys::tempCorrect] = tempCorrect;
 
     for(int x=0;x<TILT_COLORS;x++) {
         obj[tilt_color_names[x]]["x0"] = tilt_calibration[x].x0;
@@ -362,12 +361,8 @@ void Config::load_from_json(JsonDocument obj) {
         smoothFactor = int(obj["smoothFactor"]);
     }
 
-    if (!obj["applyCalibration"].isNull()) {
-        applyCalibration = obj["applyCalibration"];
-    }
-
-    if (!obj["tempCorrect"].isNull()) {
-        tempCorrect = obj["tempCorrect"];
+    if (!obj[CalibrationKeys::tempCorrect].isNull()) {
+        tempCorrect = obj[CalibrationKeys::tempCorrect];
     }
 
     // Loop through everything that is a "tilt-specific" setting

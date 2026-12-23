@@ -154,18 +154,6 @@ static void errors_json(JsonDocument &doc) {
 // Settings Update Handlers (PUT/POST handlers)
 //=============================================================================
 
-static bool updateJsonSettingBool(const JsonDocument& json, const char* key, bool& configVar) {
-    if (json[key].is<bool>()) {
-        configVar = json[key].as<bool>();
-        if(json[key].as<bool>())
-            Log.notice("Settings update, [%s]:(True) applied.\r\n", key);
-        else
-            Log.notice("Settings update, [%s]:(False) applied.\r\n", key);
-        return true;
-    }
-    return false;
-}
-
 static bool updateJsonSetting(const JsonDocument& json, const char* key, char* configVar, uint16_t maxLen) {
     if (json[key].is<const char*>()) {
         if(strlen(json[key].as<const char*>()) > maxLen) {
@@ -294,22 +282,19 @@ static bool processTiltBridgeSettingsJson(const JsonDocument& json, bool trigger
 }
 
 static bool processCalibrationSettings(const JsonDocument& json, bool triggerUpstreamUpdate) {
-    uint8_t failCount = 0;
-
-    if(!updateJsonSettingBool(json, CalibrationKeys::applyCalibration, config.applyCalibration))
-        failCount++;
-
-    if(!updateJsonSettingBool(json, CalibrationKeys::tempCorrect, config.tempCorrect))
-        failCount++;
-
-    if(failCount > 0) {
-        Log.error("Error: Invalid upstream configuration.\r\n");
-    } else if (!config.save()) {
-        Log.error("Error: Unable to save calibration configuration data.\r\n");
-        failCount++;
+    if (!json[CalibrationKeys::tempCorrect].is<bool>()) {
+        Log.error("Error: Invalid calibration settings.\r\n");
+        return false;
     }
 
-    return failCount == 0;
+    const bool previous = config.tempCorrect;
+    config.tempCorrect = json[CalibrationKeys::tempCorrect].as<bool>();
+    if (!config.save()) {
+        config.tempCorrect = previous;
+        Log.error("Error: Unable to save calibration settings.\r\n");
+        return false;
+    }
+    return true;
 }
 
 static bool processFermentrackSettings(const JsonDocument& json, bool triggerUpstreamUpdate) {

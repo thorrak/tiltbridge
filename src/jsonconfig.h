@@ -80,7 +80,6 @@ public:
     char tempUnit[2] = "F";
     char gravityUnit[3] = "SG";  // "SG" = Specific Gravity, "P" = Plato, "B" = Brix
     uint8_t smoothFactor = 60;
-    bool applyCalibration = true;
     bool tempCorrect = false;
 
     TiltCalData tilt_calibration[TILT_COLORS];

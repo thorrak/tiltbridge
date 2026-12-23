@@ -17,6 +17,7 @@
 #include "watchButtons.h"
 #include "tilt/tiltScanner.h"
 #include "http_server.h"
+#include "http_calibration.h"
 #include "wifi_setup.h"
 #include "mdns_setup.h"
 #include "sendData.h"
@@ -172,7 +173,11 @@ void loop() {
         Log.verbose("Resetting to original settings.\r\n");
         http_server.factoryreset_requested = false;
         tilt_scanner.wait_until_scan_complete();    // Wait for scans to complete
-        config.deleteFile();                        // Delete the config file in the filesystem
+        // The coefficients live in the settings file, the points in separate files.
+        for (uint8_t color = 0; color < TILT_COLORS; ++color) {
+            clearCalibrationPoints(color);
+        }
+        config.deleteFile();
         disconnectWiFi();                           // Clear wifi config and restart
     }
 

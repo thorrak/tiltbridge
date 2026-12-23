@@ -18,7 +18,7 @@
 #include <esp_http_server.h>
 
 // Cache control max-age in seconds (10 minutes)
-#define STATIC_CACHE_MAX_AGE 600
+#define STATIC_CACHE_CONTROL "max-age=600"
 
 // Maximum file path length
 #define STATIC_MAX_PATH_LEN 128

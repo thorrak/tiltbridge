@@ -1,6 +1,7 @@
 #include "http_calibration.h"
 #include <ArduinoJson.h>
 #include <thorlog.h>
+#include <cmath>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -297,12 +298,13 @@ bool deleteCalibrationPoint(uint8_t color, double rawGravity) {
 
     JsonArray dataPoints = calDoc.as<JsonArray>();
 
-    // Find and remove the point with matching raw gravity
+    // The form accepts 0.0001 SG steps. Allow for JSON round-off without
+    // matching a neighboring point, including on high-resolution Tilts.
     bool found = false;
     for (int i = dataPoints.size() - 1; i >= 0; i--) {
         JsonArray point = dataPoints[i];
         if (point.size() >= 2 && point[0].is<double>() &&
-            abs(point[0].as<double>() - rawGravity) < 0.001) {
+            std::abs(point[0].as<double>() - rawGravity) < 0.00005) {
             dataPoints.remove(i);
             found = true;
             break;
@@ -334,12 +336,10 @@ bool processCalibrationDataDelete(const JsonDocument& json, bool triggerUpstream
 
     uint8_t color = json["color"].as<uint8_t>();
 
-    // Check if rawGravity is provided for individual point deletion
-    if (json["rawGravity"].is<double>()) {
-        double rawGravity = json["rawGravity"].as<double>();
-        return deleteCalibrationPoint(color, rawGravity);
-    } else {
-        // No rawGravity provided, clear all points
+    // Only an omitted rawGravity requests deletion of the whole file.
+    JsonVariantConst rawGravity = json["rawGravity"];
+    if (rawGravity.isUnbound()) {
         return clearCalibrationPoints(color);
     }
+    return rawGravity.is<double>() && deleteCalibrationPoint(color, rawGravity.as<double>());
 }
