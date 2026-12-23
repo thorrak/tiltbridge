@@ -270,7 +270,7 @@ export const useConfigStore = defineStore("ConfigStore", () => {
             const remote_api = mande("/api/settings/targets/", genCSRFOptions());
             const response = await remote_api.put(payload);
             if (response && response.status === "ok") {
-                onSuccess();
+                await onSuccess();
                 configUpdateError.value = false;
             } else {
                 configUpdateError.value = true;
@@ -321,12 +321,7 @@ export const useConfigStore = defineStore("ConfigStore", () => {
             fermentrackHostname: ftHostname,
             fermentrackPort: ftPort,
             fermentrackUsername: ftUser
-        }, () => {
-            fermentrackHostname.value = ftHostname;
-            fermentrackPort.value = ftPort;
-            fermentrackUser.value = ftUser;
-            fermentrackRegistrationError.value = 8; // "Not attempted registration"
-        });
+        }, getConfig);
     }
 
 

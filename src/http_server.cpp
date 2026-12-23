@@ -332,21 +332,27 @@ static bool processFermentrackSettings(const JsonDocument& json, bool triggerUps
     } else {
         Log.info("Received FT2 settings.\r\n");
         update_ft2 = true;
-        config.fermentrackDeviceID[0] = '\0';
-        config.fermentrackAPIKey[0] = '\0';
-        fermentrackRegistrationError = fermentrackRegErrorT::NOT_ATTEMPTED_REGISTRATION;
+        const auto host = json[FermentrackSettings::fermentrackHostname].as<JsonString>();
+        const auto user = json[FermentrackSettings::fermentrackUsername].as<JsonString>();
+        const auto port = json[FermentrackSettings::fermentrackPort];
+        if (!host || host.size() >= sizeof(config.fermentrackHostname) || strlen(host.c_str()) != host.size() ||
+            !user || user.size() >= sizeof(config.fermentrackUsername) || strlen(user.c_str()) != user.size() ||
+            !port.is<uint16_t>() || port.as<uint16_t>() < 10)
+            return false;
 
-        if(!updateJsonSetting(json, FermentrackSettings::fermentrackHostname, config.fermentrackHostname, sizeof(config.fermentrackHostname)))
-            failCount++;
-        if(!updateJsonSetting(json, FermentrackSettings::fermentrackPort, config.fermentrackPort))
-            failCount++;
-        if(config.fermentrackPort < 10) {
-            Log.warning("Settings update error, [fermentrackPort]:(%d) not valid.\r\n", config.fermentrackPort);
-            config.fermentrackPort = 80;
-            failCount++;
+        // The registered form hides the username and sends an empty string.
+        // Never carry credentials over to a different server or account.
+        const bool keepRegistration = host.size() && !user.size() &&
+            strcmp(host.c_str(), config.fermentrackHostname) == 0 && port.as<uint16_t>() == config.fermentrackPort &&
+            config.fermentrackDeviceID[0] && config.fermentrackAPIKey[0];
+        if (!keepRegistration) {
+            config.fermentrackDeviceID[0] = '\0';
+            config.fermentrackAPIKey[0] = '\0';
+            fermentrackRegistrationError = fermentrackRegErrorT::NOT_ATTEMPTED_REGISTRATION;
+            strlcpy(config.fermentrackHostname, host.c_str(), sizeof(config.fermentrackHostname));
+            config.fermentrackPort = port.as<uint16_t>();
+            strlcpy(config.fermentrackUsername, user.c_str(), sizeof(config.fermentrackUsername));
         }
-        if(!updateJsonSetting(json, FermentrackSettings::fermentrackUsername, config.fermentrackUsername, sizeof(config.fermentrackUsername)))
-            failCount++;
     }
 
     if(failCount > 0) {

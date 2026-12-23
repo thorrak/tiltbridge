@@ -46,15 +46,5 @@ constexpr auto version = "version";
 }; // namespace UpstreamSettingsKeys
 
 
-class FermentrackMessageFlags {
-    public:
-    bool hasMessages = false;          //<! Flag to indicate that there are messages to be retrieved
-    bool pendingResetConnection = false;  //<! Flag to indicate that the connection should be reset
-    bool pendingRestartDevice = false;     //<! Flag to indicate that the device should be restarted
-    bool pendingSyncCalibration[8] = {false, false, false, false, false, false, false, false};   //<! Flags to indicate that calibration should be synced from Fermentrack for each color
-};
-
-
 extern fermentrackRegErrorT fermentrackRegistrationError;  //<! Error code from last registration attempt
 extern fermentrackStatusErrorT fermentrackStatusError;  //<! Error code from last status attempt
-extern FermentrackMessageFlags fermentrackMessageFlags;  //<! Flags for messages to be sent to Fermentrack

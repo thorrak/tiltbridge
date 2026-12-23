@@ -36,12 +36,19 @@
 
 fermentrackRegErrorT fermentrackRegistrationError;  //<! Error code from last upstream registration attempt
 fermentrackStatusErrorT fermentrackStatusError;  //<! Error code from last status attempt
-FermentrackMessageFlags fermentrackMessageFlags;
+
+// Commands belong to one check-in. Never carry an unacknowledged command
+// into the next response.
+struct FermentrackMessages {
+    bool resetConnection = false;
+    bool restartDevice = false;
+    bool syncCalibration[TILT_COLORS] = {};
+};
 
 bool register_with_fermentrack_2();
-bool send_status_to_fermentrack_2();
-bool process_messages_on_fermentrack_2();
-void action_fermentrack_messages();
+static bool send_status_to_fermentrack_2(bool& hasMessages);
+static bool fetch_and_clear_messages(FermentrackMessages& pending);
+static void action_fermentrack_messages(const FermentrackMessages& pending);
 
 // Calibration sync functions
 bool ft2_get_calibration_coefficients(uint8_t color);
@@ -111,11 +118,15 @@ bool dataSendHandler::send_to_fermentrack()
 
         // Fermentrack uses a number of functions to process each step of registration/data sending
         register_with_fermentrack_2();
-        send_status_to_fermentrack_2();
-        process_messages_on_fermentrack_2();
-
-        // Track error status for the errors API
-        if (strlen(config.fermentrackHostname) > 3) {
+        bool hasMessages = false;
+        if (send_status_to_fermentrack_2(hasMessages) && hasMessages) {
+            FermentrackMessages pending;
+            result = fetch_and_clear_messages(pending);
+            // Record recovery before a disconnect clears the configured host.
+            setTargetStatus(TARGET_FERMENTRACK, result ? SEND_OK : SEND_ERR_OTHER);
+            if (result)
+                action_fermentrack_messages(pending);
+        } else if (strlen(config.fermentrackHostname) > 3) {
             if (fermentrackRegistrationError == fermentrackRegErrorT::REGISTRATION_ENDPOINT_ERR ||
                 fermentrackStatusError == fermentrackStatusErrorT::STATUS_ENDPOINT_ERR) {
                 setTargetStatus(TARGET_FERMENTRACK, SEND_ERR_CONNECTION_FAILED);
@@ -267,7 +278,7 @@ bool register_with_fermentrack_2() {
 }
 
 
-bool send_status_to_fermentrack_2() {
+static bool send_status_to_fermentrack_2(bool& hasMessages) {
     char url[256] = "";
 
     // If we aren't registered, we can't send data
@@ -308,133 +319,74 @@ bool send_status_to_fermentrack_2() {
         fermentrackStatusError = code <= static_cast<uint8_t>(fermentrackStatusErrorT::RATE_LIMIT)
             ? static_cast<fermentrackStatusErrorT>(code) : fermentrackStatusErrorT::STATUS_ENDPOINT_ERR;
         Log.warning("Fermentrack 2 status refused with code %d.\r\n", code);
-        return true;
+        return false;
     }
 
     fermentrackStatusError = fermentrackStatusErrorT::NO_ERROR;
-    fermentrackMessageFlags.hasMessages = reply["has_messages"] | false;
-    if (fermentrackMessageFlags.hasMessages)
-        Log.info("Fermentrack 2 has messages for this device\r\n");
+    Log.verbose("Fermentrack 2 status successfully sent.\r\n");
+    hasMessages = reply["has_messages"] | false;
     return true;
 }
 
-bool process_messages_on_fermentrack_2() {
-    char url[256] = "";
-
-    // Check if we have messages to retrieve
-    if(!fermentrackMessageFlags.hasMessages)
-        return false;
-
-    // Clear the flag immediately to prevent re-processing
-    fermentrackMessageFlags.hasMessages = false;
-
-    // If we aren't registered, we can't retrieve messages
-    if(!ft2_is_registered())
-        return false;
-
-    // Build the URL with query parameters for device ID and API key
-    if(!ft2_get_url(url, sizeof(url), FermentrackAPIEndpoints::messages, config.fermentrackDeviceID, config.fermentrackAPIKey))
-        return false;
-
-    Log.notice("Retrieving messages from Fermentrack 2 at %s\r\n", url);
-
-    // Use HTTP GET to retrieve messages
+static bool message_request(const char* url, httpMethod method, const char* payload, JsonDocument& reply) {
     HeapBuffer response = heap_buffer(FT2_LARGE_RESPONSE_SIZE);
-    if(!response)
+    if (!response || http_request(url, method, payload, response.get(), FT2_LARGE_RESPONSE_SIZE) != sendResult::success)
         return false;
-    sendResult result = http_request(url, httpMethod::HTTP_GET, "", response.get(), FT2_LARGE_RESPONSE_SIZE);
+    return !deserializeJson(reply, response.get()) && (reply["success"] | false);
+}
 
-    if(result != sendResult::success) {
-        Log.error("Error retrieving messages from Fermentrack 2\r\n");
+static bool fetch_and_clear_messages(FermentrackMessages& pending) {
+    char url[320];  // Includes both credentials in the GET query.
+    if (!ft2_is_registered() ||
+        !ft2_get_url(url, sizeof(url), FermentrackAPIEndpoints::messages,
+                     config.fermentrackDeviceID, config.fermentrackAPIKey))
+        return false;
+
+    JsonDocument reply;
+    if (!message_request(url, httpMethod::HTTP_GET, "", reply) || !reply["messages"].is<JsonObject>()) {
+        Log.error("Error retrieving messages from Fermentrack 2.\r\n");
         return false;
     }
 
-    JsonDocument doc;
-    deserializeJson(doc, response.get());
-    Log.verbose("Fermentrack 2 messages response: %s\r\n", response.get());
-
-    if(doc["success"].is<bool>()) {
-        bool success = doc["success"].as<bool>();
-
-        if(success) {
-            // Process the messages
-            if(doc["messages"].is<JsonObject>()) {
-                JsonObject messages = doc["messages"].as<JsonObject>();
-                
-                // Set the message flags based on the response
-                if(messages["reset_connection"].is<bool>()) {
-                    fermentrackMessageFlags.pendingResetConnection = messages["reset_connection"].as<bool>();
-                    if(fermentrackMessageFlags.pendingResetConnection) {
-                        Log.info("Received reset_connection message from Fermentrack 2\r\n");
-                    }
-                }
-                
-                if(messages["restart_device"].is<bool>()) {
-                    fermentrackMessageFlags.pendingRestartDevice = messages["restart_device"].as<bool>();
-                    if(fermentrackMessageFlags.pendingRestartDevice) {
-                        Log.info("Received restart_device message from Fermentrack 2\r\n");
-                    }
-                }
-                
-                // Check for per-color sync_calibration flags
-                for(uint8_t color = 0; color < 8; color++) {
-                    char flag_name[32];
-                    snprintf(flag_name, sizeof(flag_name), "sync_calibration_%s", api_color_names[color]);
-                    
-                    if(messages[flag_name].is<bool>()) {
-                        fermentrackMessageFlags.pendingSyncCalibration[color] = messages[flag_name].as<bool>();
-                        if(fermentrackMessageFlags.pendingSyncCalibration[color]) {
-                            Log.info("Received sync_calibration_%s message from Fermentrack 2\r\n", api_color_names[color]);
-                        }
-                    }
-                }
-
-                // Now PATCH the message flags to false on the remote
-                JsonDocument patch_doc;
-
-                patch_doc[Fermentrack2SettingsKeys::apiKey] = config.fermentrackAPIKey;
-                patch_doc[Fermentrack2SettingsKeys::deviceID] = config.fermentrackDeviceID;
-                patch_doc["reset_connection"] = false;
-                patch_doc["restart_device"] = false;
-
-                // Clear per-color sync_calibration flags
-                for(uint8_t color = 0; color < 8; color++) {
-                    char flag_name[32];
-                    snprintf(flag_name, sizeof(flag_name), "sync_calibration_%s", api_color_names[color]);
-                    patch_doc[flag_name] = false;
-                }
-
-                HeapBuffer patch_payload = json_to_heap(patch_doc);
-
-                // Get the base URL for the messages endpoint
-                if(patch_payload && ft2_get_url(url, sizeof(url), FermentrackAPIEndpoints::messages)) {
-                    sendResult patch_result = http_request(url, httpMethod::HTTP_PATCH, patch_payload.get());
-
-                    if(patch_result == sendResult::success) {
-                        Log.verbose("Successfully cleared message flags on Fermentrack 2\r\n");
-                    } else {
-                        Log.error("Error clearing message flags on Fermentrack 2\r\n");
-                    }
-                }
-            }
-        } else {
-            Log.warning("Failed to retrieve messages from Fermentrack 2 with error code %d\r\n", doc["msg_code"].as<uint8_t>());
-        }
-    } else {
-        // Invalid response
-        Log.error("Invalid response when retrieving messages from Fermentrack 2\r\n");
+    // Clear only requested flags. Touching unrelated calibration flags can
+    // fail on servers with multiple Tilts of one color, or erase newer work.
+    JsonObjectConst messages = reply["messages"].as<JsonObjectConst>();
+    JsonDocument patch;
+    pending.resetConnection = messages["reset_connection"] | false;
+    pending.restartDevice = messages["restart_device"] | false;
+    if (pending.resetConnection) patch["reset_connection"] = false;
+    if (pending.restartDevice) patch["restart_device"] = false;
+    for (uint8_t color = 0; color < TILT_COLORS; ++color) {
+        char key[32];
+        snprintf(key, sizeof(key), "sync_calibration_%s", api_color_names[color]);
+        pending.syncCalibration[color] = messages[key] | false;
+        if (pending.syncCalibration[color]) patch[key] = false;
     }
+    if (patch.size() == 0)
+        return !patch.overflowed();
 
-    // Action the messages we retrieved
-    action_fermentrack_messages();
+    if (!ft2_is_registered() || !ft2_get_url(url, sizeof(url), FermentrackAPIEndpoints::messages))
+        return false;
+    patch[Fermentrack2SettingsKeys::apiKey] = config.fermentrackAPIKey;
+    patch[Fermentrack2SettingsKeys::deviceID] = config.fermentrackDeviceID;
+    if (patch.overflowed())
+        return false;
 
-    return true;
+    // A restart or disconnect must not run while it is still queued upstream.
+    // On failure the next check-in will fetch the server's current commands.
+    HeapBuffer payload = json_to_heap(patch);
+    if (!payload || !message_request(url, httpMethod::HTTP_PATCH, payload.get(), reply)) {
+        Log.error("Fermentrack 2 did not confirm clearing messages. Skipping commands.\r\n");
+        return false;
+    }
+    // A local settings change during the request can invalidate this registration.
+    return ft2_is_registered();
 }
 
 
-void action_fermentrack_messages() {
+static void action_fermentrack_messages(const FermentrackMessages& pending) {
     // Process the reset_connection message first
-    if(fermentrackMessageFlags.pendingResetConnection) {
+    if(pending.resetConnection) {
         Log.notice("Resetting Fermentrack 2 connection\r\n");
         
         // Clear all Fermentrack 2 settings
@@ -450,16 +402,13 @@ void action_fermentrack_messages() {
         // Save the cleared configuration
         config.save();
         
-        // Clear the flag
-        fermentrackMessageFlags.pendingResetConnection = false;
-        
         Log.notice("Fermentrack 2 connection has been reset\r\n");
     }
     
     // Process per-color sync_calibration messages
     bool anySyncCompleted = false;
-    for(uint8_t color = 0; color < 8; color++) {
-        if(fermentrackMessageFlags.pendingSyncCalibration[color]) {
+    for(uint8_t color = 0; color < TILT_COLORS; color++) {
+        if(pending.syncCalibration[color]) {
             Log.notice("Syncing calibration data for %s Tilt from Fermentrack 2\r\n", tilt_color_names[color]);
             
             // Retrieve calibration coefficients from Fermentrack
@@ -468,8 +417,6 @@ void action_fermentrack_messages() {
             // Retrieve calibration points from Fermentrack
             ft2_get_calibration_points(color);
             
-            // Clear the flag for this color
-            fermentrackMessageFlags.pendingSyncCalibration[color] = false;
             anySyncCompleted = true;
         }
     }
@@ -481,12 +428,11 @@ void action_fermentrack_messages() {
     }
     
     // Process the restart_device message last, as it will restart the device
-    if(fermentrackMessageFlags.pendingRestartDevice) {
+    if(pending.restartDevice) {
         Log.notice("Restarting device as requested by Fermentrack 2\r\n");
 
         // ESP-IDF restart function
         esp_restart();
-        // Note: The pendingRestartDevice flag will be cleared when the device restarts
     }
 }
 
