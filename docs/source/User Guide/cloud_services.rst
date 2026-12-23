@@ -326,8 +326,13 @@ reported to work as of the latest release.
 Setting up TiltBridge for Brewstatus
 ------------------------------------
 
-TiltBridge is designed to allow for data to be pushed to `Brewstatus`_. This functionality was helpfully added by
-contributors to the project on `GitHub`_ and has not yet been documented.
+TiltBridge sends readings to `Brewstatus`_ with a local timestamp. Set **Time Zone Offset** to the
+current difference from UTC in whole hours. Adjust it when daylight saving time changes.
+
+After connecting to WiFi, TiltBridge synchronizes its clock with ``time.google.com`` using SNTP.
+If the first sync is delayed, TiltBridge continues scanning and sending to other targets. BrewStatus
+receives the latest readings once the clock is set. If the serial log shows that TiltBridge is waiting
+for SNTP, check that your network allows DNS lookups and outbound UDP traffic on port 123.
 
 .. note:: If you use `Brewstatus`_ and would like to help write this documentation, please reach out!
 

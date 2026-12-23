@@ -428,12 +428,23 @@ bool dataSendHandler::send_to_brewstatus()
     const int payload_size = 512;
     char payload[payload_size];
 
-    if (send_brewStatus && ! send_lock)
+    if (send_brewStatus && !send_lock)
     {
-        // Brew Status
+        const bool enabled = strlen(config.brewstatusURL) > BREWSTATUS_MIN_URL_LENGTH;
+        if (enabled && !is_time_synced()) {
+            // Leave one send pending. The next loop after sync will use the
+            // latest readings, without blocking the other senders or scanning.
+            static bool warned = false;
+            if (!warned) {
+                Log.warning("Waiting for SNTP before sending to BrewStatus.\r\n");
+                warned = true;
+            }
+            return false;
+        }
+
         send_brewStatus = false;
         send_lock = true;
-        if (strlen(config.brewstatusURL) > BREWSTATUS_MIN_URL_LENGTH) {
+        if (enabled) {
             Log.verbose("Calling send to Brew Status.\r\n");
 
             // The payload should look like this when sent to Brewstatus:
