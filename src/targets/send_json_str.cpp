@@ -239,7 +239,12 @@ sendResult http_request(const char* url, httpMethod method, const char* payload,
     esp_http_client_config_t config = {};
     config.url = resolvedUrl.get();
     config.timeout_ms = options.timeoutMs;
-    config.disable_auto_redirect = false;
+    // Apps Script returns a one-use result URL. ESP-IDF's automatic redirect
+    // would resend the reading, and its default 512-byte request line can be too short.
+    config.disable_auto_redirect = options.fetchPostResult;
+    if (options.fetchPostResult) {
+        config.buffer_size_tx = 2048;
+    }
     config.event_handler = http_event_handler;
     config.user_data = &responseCtx;
 
@@ -294,6 +299,23 @@ sendResult http_request(const char* url, httpMethod method, const char* payload,
 
     // Perform the request
     esp_err_t err = esp_http_client_perform(client);
+
+    if (err == ESP_OK && options.fetchPostResult && method == httpMethod::HTTP_POST) {
+        const int status = esp_http_client_get_status_code(client);
+        if (status == HttpStatus_Found || status == HttpStatus_SeeOther) {
+            // Consume the entire redirect before changing hosts. Discard its
+            // HTML body so the caller sees only the JSON from the second request.
+            responseCtx.bytes_received = 0;
+            httpResponseBuf[0] = '\0';
+            err = esp_http_client_set_post_field(client, nullptr, 0);
+            if (err == ESP_OK) err = esp_http_client_set_method(client, HTTP_METHOD_GET);
+            if (err == ESP_OK) err = esp_http_client_set_redirection(client);
+            if (err == ESP_OK) {
+                Log.info("http_request: Following %d with GET.\r\n", status);
+                err = esp_http_client_perform(client);
+            }
+        }
+    }
 
     // esp_http_client returns ESP_ERR_NOT_SUPPORTED when it receives a 401
     // and can't auto-handle authentication. The HTTP response is still valid

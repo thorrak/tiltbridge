@@ -100,6 +100,7 @@ struct HttpRequestOptions {
     int timeoutMs = 6000;                     // Request timeout in milliseconds
     const char* authHeader = nullptr;         // Authorization header value (e.g., "Token xxx")
     const char* acceptHeader = content_json;  // Accept header value
+    bool fetchPostResult = false;             // Fetch a 302/303 result once with a bodyless GET
 };
 
 // =============================================================================

@@ -482,7 +482,6 @@ bool dataSendHandler::send_to_google()
         send_lock = true;
 
         JsonDocument payload;
-        JsonDocument retval;
         int numSent = 0;
 
         // The google sheets handler only fires if we have both a Google Scripts URL to post to, and an email address.
@@ -491,7 +490,7 @@ bool dataSendHandler::send_to_google()
             printMem();
 
             tilt_scanner.drop_expired_tilts();
-            int16_t httpCode = 0;
+            SendError error = SEND_OK;
             bool attempted = false;
 
             for(tiltHydrometer & th : tilt_scanner.m_tilt_devices) {
@@ -518,6 +517,7 @@ bool dataSendHandler::send_to_google()
                     HeapBuffer response = heap_buffer(GSHEETS_RESPONSE_SIZE);
                     payload.clear();
                     if (!payload_string || !response) {
+                        error = SEND_ERR_OTHER;
                         result = false;
                         continue;
                     }
@@ -529,25 +529,34 @@ bool dataSendHandler::send_to_google()
                     HttpRequestOptions options;
                     options.contentType = content_json;
                     options.skipCertValidation = true;
-                    options.timeoutMs = 10000;  // 10 second timeout - Google Scripts can be slow
+                    // The first POST creates and shares a spreadsheet, which can take over 10 s.
+                    options.timeoutMs = 30000;
+                    options.fetchPostResult = true;
 
+                    int16_t httpCode = 0;
                     sendResult sendRes = http_request(config.scriptsURL, httpMethod::HTTP_POST,
                                                       payload_string.get(), response.get(), GSHEETS_RESPONSE_SIZE, options, &httpCode);
 
                     if (sendRes == sendResult::success) {
-                        // POST success - parse response for doclongurl
-                        Log.verbose("HTTP Response: 200\r\nFull Response:\r\n\t%s\r\n", response.get());
-                        deserializeJson(retval, response.get());
-
-                        if(strcmp(config.gsheets_config[th.m_color].link, retval["doclongurl"].as<const char *>()) != 0) {
-                            Log.verbose("Storing new doclongurl: %s.\r\n", retval["doclongurl"].as<const char *>());
-                            strlcpy(config.gsheets_config[th.m_color].link, retval["doclongurl"].as<const char *>(), 255);
-                            config.save();
+                        // A sign-in page or a script error can also arrive with HTTP 200.
+                        JsonDocument reply;
+                        auto parseError = deserializeJson(reply, response.get());
+                        const char* link = reply["doclongurl"].as<const char*>();
+                        auto& saved = config.gsheets_config[th.m_color].link;
+                        if (parseError || !link || !*link || strlen(link) >= sizeof(saved)) {
+                            Log.error("Google Sheets response missing a usable doclongurl.\r\n");
+                            error = SEND_ERR_OTHER;
+                            result = false;
+                        } else {
+                            if (strcmp(saved, link) != 0) {
+                                strlcpy(saved, link, sizeof(saved));
+                                config.save();
+                            }
+                            numSent++;
                         }
-                        retval.clear();
-                        numSent++;
                     } else {
                         // Post generated an error
+                        error = httpCode != 0 ? httpCodeToSendError(httpCode) : SEND_ERR_CONNECTION_FAILED;
                         Log.error("Google send to %s Tilt failed. Response:\r\n%s\r\n",
                             tilt_color_names[th.m_color], response.get());
                         result = false;
@@ -559,7 +568,7 @@ bool dataSendHandler::send_to_google()
 
             Log.notice("Submitted %l sheet%s to Google.\r\n", numSent, (numSent== 1) ? "" : "s");
             if (attempted)
-                setTargetStatus(TARGET_GOOGLE_SHEETS, httpCode != 0 ? httpCodeToSendError(httpCode) : SEND_ERR_CONNECTION_FAILED);
+                setTargetStatus(TARGET_GOOGLE_SHEETS, error);
         }
         startTimer(gSheetsTimer, GSCRIPTS_DELAY); // Set up subsequent send to Google Sheets
 
