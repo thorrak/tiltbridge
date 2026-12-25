@@ -9,6 +9,12 @@
 #include "tilt/tiltHydrometer.h"
 #include "targets/send_json_str.h"
 
+// pdMS_TO_TICKS(seconds * 1000) overflows its intermediate product at
+// 4295 seconds on a 1 kHz build. Convert whole seconds directly to ticks.
+constexpr TickType_t sendTimerTicks(uint32_t seconds) {
+    return seconds <= portMAX_DELAY / configTICK_RATE_HZ ? seconds * configTICK_RATE_HZ : 0;
+}
+
 // Send target identifiers for error tracking
 enum SendTargetID : uint8_t {
     TARGET_LEGACY_FERMENTRACK = 0,
@@ -65,8 +71,9 @@ struct SendTargetStatus {
 #define BREWSTATUS_MIN_URL_LENGTH 12
 #define GSCRIPTS_MIN_URL_LENGTH 24
 #define GSCRIPTS_MIN_EMAIL_LENGTH 7
-#define GSHEETS_JSON 512
+#define GSHEETS_RESPONSE_SIZE 1024
 #define INFLUXDB_MIN_URL_LENGTH 12
+#define INFLUXDB_DATA_SIZE 2048
 
 // This is me being lazy and simplifying the reuse of code. The formats for Brewer's
 // Friend and Brewfather are basically the same so I'm combining them together

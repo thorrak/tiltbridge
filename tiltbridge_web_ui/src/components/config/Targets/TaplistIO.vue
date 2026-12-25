@@ -31,7 +31,7 @@
             </TextField>
 
             <!-- Taplist.io Push Frequency Field -->
-            <TextField v-model="taplistIoPushEvery" placeholder="300">
+            <TextField v-model="taplistIoPushEvery" type="number" min="1" max="65535" required placeholder="300">
               <template #FieldName>{{ $t('cloud_config.taplist_io.push_frequency') }}</template>
               <template #FieldDescription>{{ $t('cloud_config.taplist_io.push_frequency_desc') }}</template>
             </TextField>
@@ -81,7 +81,7 @@ async function submitForm() {
 
   let loader = $loading.show({});
 
-  configStore.updateTaplistIoConfig(taplistIoURL.value, parseInt(taplistIoPushEvery.value)).then(() => {
+  configStore.updateTaplistIoConfig(taplistIoURL.value, Number(taplistIoPushEvery.value)).then(() => {
     updateCachedSettings();
     loader.hide();
     updateSuccessful.value = !configStore.configUpdateError;  // configUpdateError is inverted from what we want here

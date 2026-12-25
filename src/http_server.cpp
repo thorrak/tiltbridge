@@ -65,13 +65,13 @@ static void sendNowInfluxdbCallback(TimerHandle_t xTimer) { data_sender.send_inf
 
 // Helper to start a send-now timer (creates if needed, then starts)
 static void startSendNowTimer(TimerHandle_t& timer, const char* name, TimerCallbackFunction_t callback, uint32_t delaySecs) {
+    const TickType_t ticks = sendTimerTicks(delaySecs);
+    if (!ticks) return;
     if (timer == nullptr) {
-        timer = xTimerCreate(name, pdMS_TO_TICKS(delaySecs * 1000), pdFALSE, nullptr, callback);
-    } else {
-        xTimerChangePeriod(timer, pdMS_TO_TICKS(delaySecs * 1000), 0);
+        timer = xTimerCreate(name, ticks, pdFALSE, nullptr, callback);
     }
     if (timer != nullptr) {
-        xTimerStart(timer, 0);
+        xTimerChangePeriod(timer, ticks, 0);
     }
 }
 
@@ -153,18 +153,6 @@ static void errors_json(JsonDocument &doc) {
 //=============================================================================
 // Settings Update Handlers (PUT/POST handlers)
 //=============================================================================
-
-static bool updateJsonSettingBool(const JsonDocument& json, const char* key, bool& configVar) {
-    if (json[key].is<bool>()) {
-        configVar = json[key].as<bool>();
-        if(json[key].as<bool>())
-            Log.notice("Settings update, [%s]:(True) applied.\r\n", key);
-        else
-            Log.notice("Settings update, [%s]:(False) applied.\r\n", key);
-        return true;
-    }
-    return false;
-}
 
 static bool updateJsonSetting(const JsonDocument& json, const char* key, char* configVar, uint16_t maxLen) {
     if (json[key].is<const char*>()) {
@@ -294,22 +282,19 @@ static bool processTiltBridgeSettingsJson(const JsonDocument& json, bool trigger
 }
 
 static bool processCalibrationSettings(const JsonDocument& json, bool triggerUpstreamUpdate) {
-    uint8_t failCount = 0;
-
-    if(!updateJsonSettingBool(json, CalibrationKeys::applyCalibration, config.applyCalibration))
-        failCount++;
-
-    if(!updateJsonSettingBool(json, CalibrationKeys::tempCorrect, config.tempCorrect))
-        failCount++;
-
-    if(failCount > 0) {
-        Log.error("Error: Invalid upstream configuration.\r\n");
-    } else if (!config.save()) {
-        Log.error("Error: Unable to save calibration configuration data.\r\n");
-        failCount++;
+    if (!json[CalibrationKeys::tempCorrect].is<bool>()) {
+        Log.error("Error: Invalid calibration settings.\r\n");
+        return false;
     }
 
-    return failCount == 0;
+    const bool previous = config.tempCorrect;
+    config.tempCorrect = json[CalibrationKeys::tempCorrect].as<bool>();
+    if (!config.save()) {
+        config.tempCorrect = previous;
+        Log.error("Error: Unable to save calibration settings.\r\n");
+        return false;
+    }
+    return true;
 }
 
 static bool processFermentrackSettings(const JsonDocument& json, bool triggerUpstreamUpdate) {
@@ -319,37 +304,40 @@ static bool processFermentrackSettings(const JsonDocument& json, bool triggerUps
     bool update_ft2 = false;
 
     if (json[FermentrackSettings::legacyFermentrackPushEvery].is<uint16_t>()) {
+        const auto interval = SendIntervals::legacyFermentrack.read(json[FermentrackSettings::legacyFermentrackPushEvery]);
+        if (!interval) return false;
+
         Log.info("Received legacy fermentrack settings.\r\n");
         update_legacy = true;
 
         if(!updateJsonSetting(json, FermentrackSettings::legacyFermentrackURL, config.legacyFermentrackURL, 256))
             failCount++;
 
-        if(!updateJsonSetting(json, FermentrackSettings::legacyFermentrackPushEvery, config.legacyFermentrackPushEvery))
-            failCount++;
-        if(config.legacyFermentrackPushEvery < 30 || config.legacyFermentrackPushEvery > 43200) {
-            Log.warning("Settings update error, [legacyFermentrackPushEvery]:(%d) not valid.\r\n", config.legacyFermentrackPushEvery);
-            config.legacyFermentrackPushEvery = 30;
-            failCount++;
-        }
+        if (!failCount) config.legacyFermentrackPushEvery = interval;
     } else {
         Log.info("Received FT2 settings.\r\n");
         update_ft2 = true;
-        config.fermentrackDeviceID[0] = '\0';
-        config.fermentrackAPIKey[0] = '\0';
-        fermentrackRegistrationError = fermentrackRegErrorT::NOT_ATTEMPTED_REGISTRATION;
+        const auto host = json[FermentrackSettings::fermentrackHostname].as<JsonString>();
+        const auto user = json[FermentrackSettings::fermentrackUsername].as<JsonString>();
+        const auto port = json[FermentrackSettings::fermentrackPort];
+        if (!host || host.size() >= sizeof(config.fermentrackHostname) || strlen(host.c_str()) != host.size() ||
+            !user || user.size() >= sizeof(config.fermentrackUsername) || strlen(user.c_str()) != user.size() ||
+            !port.is<uint16_t>() || port.as<uint16_t>() < 10)
+            return false;
 
-        if(!updateJsonSetting(json, FermentrackSettings::fermentrackHostname, config.fermentrackHostname, sizeof(config.fermentrackHostname)))
-            failCount++;
-        if(!updateJsonSetting(json, FermentrackSettings::fermentrackPort, config.fermentrackPort))
-            failCount++;
-        if(config.fermentrackPort < 10) {
-            Log.warning("Settings update error, [fermentrackPort]:(%d) not valid.\r\n", config.fermentrackPort);
-            config.fermentrackPort = 80;
-            failCount++;
+        // The registered form hides the username and sends an empty string.
+        // Never carry credentials over to a different server or account.
+        const bool keepRegistration = host.size() && !user.size() &&
+            strcmp(host.c_str(), config.fermentrackHostname) == 0 && port.as<uint16_t>() == config.fermentrackPort &&
+            config.fermentrackDeviceID[0] && config.fermentrackAPIKey[0];
+        if (!keepRegistration) {
+            config.fermentrackDeviceID[0] = '\0';
+            config.fermentrackAPIKey[0] = '\0';
+            fermentrackRegistrationError = fermentrackRegErrorT::NOT_ATTEMPTED_REGISTRATION;
+            strlcpy(config.fermentrackHostname, host.c_str(), sizeof(config.fermentrackHostname));
+            config.fermentrackPort = port.as<uint16_t>();
+            strlcpy(config.fermentrackUsername, user.c_str(), sizeof(config.fermentrackUsername));
         }
-        if(!updateJsonSetting(json, FermentrackSettings::fermentrackUsername, config.fermentrackUsername, sizeof(config.fermentrackUsername)))
-            failCount++;
     }
 
     if(failCount > 0) {
@@ -479,57 +467,59 @@ static bool processGrainfatherSettings(const JsonDocument& json, bool triggerUps
 }
 
 static bool processBrewstatusSettings(const JsonDocument& json, bool triggerUpstreamUpdate) {
+    const auto interval = SendIntervals::standard.read(json[BrewstatusSettings::brewstatusPushEvery]);
+    if (!interval) return false;
+
     uint8_t failCount = 0;
 
     if(!updateJsonSetting(json, BrewstatusSettings::brewstatusURL, config.brewstatusURL, 256))
         failCount++;
-    if(strlen(config.brewstatusURL) > 11)
-        startSendNowTimer(sendNowBrewStatusTimer, "SendBrewStatus", sendNowBrewStatusCallback, 5);
-
-    if(!updateJsonSetting(json, BrewstatusSettings::brewstatusPushEvery, config.brewstatusPushEvery))
-        failCount++;
+    if (!failCount) config.brewstatusPushEvery = interval;
 
     if(failCount > 0) {
         Log.error("Error: Invalid Brewstatus configuration.\r\n");
     } else if (!config.save()) {
         Log.error("Error: Unable to save Brewstatus configuration data.\r\n");
         failCount++;
+    } else if (strlen(config.brewstatusURL) > 11) {
+        startSendNowTimer(sendNowBrewStatusTimer, "SendBrewStatus", sendNowBrewStatusCallback, 5);
     }
 
     return failCount == 0;
 }
 
 static bool processTaplistioSettings(const JsonDocument& json, bool triggerUpstreamUpdate) {
+    const auto interval = SendIntervals::standard.read(json[TaplistioSettings::taplistioPushEvery]);
+    if (!interval) return false;
+
     uint8_t failCount = 0;
 
     if(!updateJsonSetting(json, TaplistioSettings::taplistioURL, config.taplistioURL, 256))
         failCount++;
-    if(strlen(config.taplistioURL) > 11)
-        startSendNowTimer(sendNowTaplistioTimer, "SendTaplistio", sendNowTaplistioCallback, 5);
-
-    if(!updateJsonSetting(json, TaplistioSettings::taplistioPushEvery, config.taplistioPushEvery))
-        failCount++;
+    if (!failCount) config.taplistioPushEvery = interval;
 
     if(failCount > 0) {
         Log.error("Error: Invalid Taplist.io configuration.\r\n");
     } else if (!config.save()) {
         Log.error("Error: Unable to save Taplist.io configuration data.\r\n");
         failCount++;
+    } else if (strlen(config.taplistioURL) > 11) {
+        startSendNowTimer(sendNowTaplistioTimer, "SendTaplistio", sendNowTaplistioCallback, 5);
     }
 
     return failCount == 0;
 }
 
 static bool processMqttSettings(const JsonDocument& json, bool triggerUpstreamUpdate) {
+    const auto interval = SendIntervals::standard.read(json[MQTTSettings::mqttPushEvery]);
+    if (!interval) return false;
+
     uint8_t failCount = 0;
 
     if(!updateJsonSetting(json, MQTTSettings::mqttBrokerHost, config.mqttBrokerHost, sizeof(config.mqttBrokerHost)))
         failCount++;
 
     if(!updateJsonSetting(json, MQTTSettings::mqttBrokerPort, config.mqttBrokerPort))
-        failCount++;
-
-    if(!updateJsonSetting(json, MQTTSettings::mqttPushEvery, config.mqttPushEvery))
         failCount++;
 
     if(!updateJsonSetting(json, MQTTSettings::mqttUsername, config.mqttUsername, sizeof(config.mqttUsername)))
@@ -540,21 +530,25 @@ static bool processMqttSettings(const JsonDocument& json, bool triggerUpstreamUp
 
     if(!updateJsonSetting(json, MQTTSettings::mqttTopic, config.mqttTopic, sizeof(config.mqttTopic)))
         failCount++;
-
-    http_server.mqtt_init_rqd = true;
-    startSendNowTimer(sendNowMqttTimer, "SendMQTT", sendNowMqttCallback, 5);
+    if (!failCount) config.mqttPushEvery = interval;
 
     if(failCount > 0) {
         Log.error("Error: Invalid MQTT configuration.\r\n");
     } else if (!config.save()) {
         Log.error("Error: Unable to save MQTT configuration data.\r\n");
         failCount++;
+    } else {
+        http_server.mqtt_init_rqd = true;
+        startSendNowTimer(sendNowMqttTimer, "SendMQTT", sendNowMqttCallback, 5);
     }
 
     return failCount == 0;
 }
 
 static bool processInfluxdbSettings(const JsonDocument& json, bool triggerUpstreamUpdate) {
+    const auto interval = SendIntervals::influxdb.read(json[InfluxDBSettings::influxdbPushEvery]);
+    if (!interval) return false;
+
     uint8_t failCount = 0;
 
     if(!updateJsonSetting(json, InfluxDBSettings::influxdbURL, config.influxdbURL, sizeof(config.influxdbURL)))
@@ -565,17 +559,15 @@ static bool processInfluxdbSettings(const JsonDocument& json, bool triggerUpstre
         failCount++;
     if(!updateJsonSetting(json, InfluxDBSettings::influxdbBucket, config.influxdbBucket, sizeof(config.influxdbBucket)))
         failCount++;
-    if(!updateJsonSetting(json, InfluxDBSettings::influxdbPushEvery, config.influxdbPushEvery))
-        failCount++;
-
-    if(strlen(config.influxdbURL) > INFLUXDB_MIN_URL_LENGTH)
-        startSendNowTimer(sendNowInfluxdbTimer, "SendInfluxDB", sendNowInfluxdbCallback, 5);
+    if (!failCount) config.influxdbPushEvery = interval;
 
     if(failCount > 0) {
         Log.error("Error: Invalid InfluxDB configuration.\r\n");
     } else if (!config.save()) {
         Log.error("Error: Unable to save InfluxDB configuration data.\r\n");
         failCount++;
+    } else if (strlen(config.influxdbURL) > INFLUXDB_MIN_URL_LENGTH) {
+        startSendNowTimer(sendNowInfluxdbTimer, "SendInfluxDB", sendNowInfluxdbCallback, 5);
     }
 
     return failCount == 0;

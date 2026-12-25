@@ -36,12 +36,19 @@
 
 fermentrackRegErrorT fermentrackRegistrationError;  //<! Error code from last upstream registration attempt
 fermentrackStatusErrorT fermentrackStatusError;  //<! Error code from last status attempt
-FermentrackMessageFlags fermentrackMessageFlags;
+
+// Commands belong to one check-in. Never carry an unacknowledged command
+// into the next response.
+struct FermentrackMessages {
+    bool resetConnection = false;
+    bool restartDevice = false;
+    bool syncCalibration[TILT_COLORS] = {};
+};
 
 bool register_with_fermentrack_2();
-bool send_status_to_fermentrack_2();
-bool process_messages_on_fermentrack_2();
-void action_fermentrack_messages();
+static bool send_status_to_fermentrack_2(bool& hasMessages);
+static bool fetch_and_clear_messages(FermentrackMessages& pending);
+static void action_fermentrack_messages(const FermentrackMessages& pending);
 
 // Calibration sync functions
 bool ft2_get_calibration_coefficients(uint8_t color);
@@ -82,15 +89,14 @@ bool ft2_get_url(char *url, size_t size, const char *path, const char *device_id
         return false;
     }
 
-    // Use a temporary buffer to format the URL with parameters
-    char temp_url[size];
-    snprintf(temp_url, size, "%s?%s=%s&%s=%s", url, Fermentrack2SettingsKeys::deviceID, device_id, Fermentrack2SettingsKeys::apiKey, api_key);
-    
-    // Copy the formatted URL back into the original buffer
-    strncpy(url, temp_url, size);
+    snprintf(url + base_url_length, size - base_url_length, "?%s=%s&%s=%s", Fermentrack2SettingsKeys::deviceID, device_id, Fermentrack2SettingsKeys::apiKey, api_key);
 
     return true;
 }
+
+// Responses go on the heap, as loopTask's stack is too small for them
+constexpr size_t FT2_RESPONSE_SIZE = 1024;
+constexpr size_t FT2_LARGE_RESPONSE_SIZE = 2048;    // For messages and calibration points
 
 bool ft2_is_registered() {
     return (fermentrackRegistrationError == fermentrackRegErrorT::NO_ERROR && strlen(config.fermentrackDeviceID) > 0 && strlen(config.fermentrackAPIKey) > 0);
@@ -112,11 +118,15 @@ bool dataSendHandler::send_to_fermentrack()
 
         // Fermentrack uses a number of functions to process each step of registration/data sending
         register_with_fermentrack_2();
-        send_status_to_fermentrack_2();
-        process_messages_on_fermentrack_2();
-
-        // Track error status for the errors API
-        if (strlen(config.fermentrackHostname) > 3) {
+        bool hasMessages = false;
+        if (send_status_to_fermentrack_2(hasMessages) && hasMessages) {
+            FermentrackMessages pending;
+            result = fetch_and_clear_messages(pending);
+            // Record recovery before a disconnect clears the configured host.
+            setTargetStatus(TARGET_FERMENTRACK, result ? SEND_OK : SEND_ERR_OTHER);
+            if (result)
+                action_fermentrack_messages(pending);
+        } else if (strlen(config.fermentrackHostname) > 3) {
             if (fermentrackRegistrationError == fermentrackRegErrorT::REGISTRATION_ENDPOINT_ERR ||
                 fermentrackStatusError == fermentrackStatusErrorT::STATUS_ENDPOINT_ERR) {
                 setTargetStatus(TARGET_FERMENTRACK, SEND_ERR_CONNECTION_FAILED);
@@ -151,6 +161,31 @@ bool dataSendHandler::send_to_fermentrack()
 }
 
 
+// Fermentrack returns a structured refusal with HTTP 400. Only a successful
+// HTTP request may report success, even if an error page says otherwise.
+static bool ft2_put(const char* url, const HeapBuffer& payload, JsonDocument& reply) {
+    HeapBuffer response = heap_buffer(FT2_RESPONSE_SIZE);
+    if (!payload || !response)
+        return false;
+
+    int16_t httpCode = 0;
+    const auto result = http_request(url, httpMethod::HTTP_PUT, payload.get(), response.get(),
+                                     FT2_RESPONSE_SIZE, HttpRequestOptions{}, &httpCode);
+    if (result != sendResult::success && httpCode != 400)
+        return false;
+    if (deserializeJson(reply, response.get()) || !reply["success"].is<bool>())
+        return false;
+
+    if (reply["success"].as<bool>())
+        return result == sendResult::success;
+
+    return reply["msg_code"].is<uint8_t>() && reply["msg_code"].as<uint8_t>() > 0;
+}
+
+static bool valid_credential(JsonString value, size_t capacity) {
+    return value && value.size() > 0 && value.size() < capacity && strlen(value.c_str()) == value.size();
+}
+
 /**
  * @brief Registers the device with Fermentrack 2.
  * 
@@ -175,8 +210,6 @@ bool dataSendHandler::send_to_fermentrack()
  */
 bool register_with_fermentrack_2() {
     char url[256] = "";
-    char payload[512];
-    char response[1024];
 
     // Handling of tickers/semaphores is assumed to be done by whatever calls this function
 
@@ -188,6 +221,7 @@ bool register_with_fermentrack_2() {
 
     Log.notice("Registering with Fermentrack 2 at %s\r\n", url);
 
+    HeapBuffer payload;
     {
         JsonDocument doc;
 
@@ -204,61 +238,48 @@ bool register_with_fermentrack_2() {
         doc[Fermentrack2SettingsKeys::version] = version();
 
         // Serialize the JSON document
-        serializeJson(doc, payload, sizeof(payload));
+        payload = json_to_heap(doc);
     }
 
-    sendResult result = http_request(url, httpMethod::HTTP_PUT, payload, response, sizeof(response));
-
-    if(result != sendResult::success) {
+    // An earlier status error must not mask the result of a new registration.
+    fermentrackStatusError = fermentrackStatusErrorT::NO_ERROR;
+    JsonDocument reply;
+    if (!ft2_put(url, payload, reply)) {
         fermentrackRegistrationError = fermentrackRegErrorT::REGISTRATION_ENDPOINT_ERR;
-        Log.error("Error registering with Fermentrack 2\r\n");
+        Log.error("Invalid or missing Fermentrack 2 registration response.\r\n");
         return false;
     }
 
-    JsonDocument doc;
-    deserializeJson(doc, response);
-    Log.verbose("Fermentrack 2 registration response: %s\r\n", response);
+    if (!reply["success"].as<bool>()) {
+        const auto code = reply["msg_code"].as<uint8_t>();
+        fermentrackRegistrationError = code <= static_cast<uint8_t>(fermentrackRegErrorT::INVALID_API_KEY)
+            ? static_cast<fermentrackRegErrorT>(code) : fermentrackRegErrorT::REGISTRATION_ENDPOINT_ERR;
+        Log.warning("Fermentrack 2 registration refused with code %d.\r\n", code);
+        return true;
+    }
 
-
-    // response = {'success': True, 
-    // 'message': 'Device registered', 
-    // 'msg_code': 0, 
-    // 'device_id': device.id, 
-    // 'created': created}
-    if(doc["success"].is<bool>()) {
-        bool success = doc["success"].as<bool>();
-
-        if(success) {
-            // We successfully set the device ID & API key
-            fermentrackRegistrationError = fermentrackRegErrorT::NO_ERROR;
-            strlcpy(config.fermentrackDeviceID, doc[Fermentrack2SettingsKeys::deviceID].as<const char *>(), sizeof(config.fermentrackDeviceID));
-            strlcpy(config.fermentrackAPIKey, doc[Fermentrack2SettingsKeys::apiKey].as<const char *>(), sizeof(config.fermentrackAPIKey));
-            config.fermentrackUsername[0] = '\0';  // Clear the username since we now have the apiKey
-
-            // Store the updated settings
-            config.save();
-
-            Log.notice("Fermentrack 2 registration successful. Device ID: %s\r\n", config.fermentrackDeviceID);
-
-        } else {
-            // We didn't set the device ID (we were unable to register). Set an error code.
-            fermentrackRegistrationError = (fermentrackRegErrorT) doc["msg_code"].as<uint8_t>();
-            Log.warning("Fermentrack 2 registration failed with error code %d\r\n", fermentrackRegistrationError);
-        }
-    } else {
-        // Invalid response
+    // Validate both before changing either. Leave the username intact for a retry.
+    const auto deviceID = reply[Fermentrack2SettingsKeys::deviceID].as<JsonString>();
+    const auto apiKey = reply[Fermentrack2SettingsKeys::apiKey].as<JsonString>();
+    if (!valid_credential(deviceID, sizeof(config.fermentrackDeviceID)) ||
+        !valid_credential(apiKey, sizeof(config.fermentrackAPIKey))) {
         fermentrackRegistrationError = fermentrackRegErrorT::REGISTRATION_ENDPOINT_ERR;
-    } 
+        Log.error("Invalid credentials in Fermentrack 2 registration response.\r\n");
+        return false;
+    }
 
+    strlcpy(config.fermentrackDeviceID, deviceID.c_str(), sizeof(config.fermentrackDeviceID));
+    strlcpy(config.fermentrackAPIKey, apiKey.c_str(), sizeof(config.fermentrackAPIKey));
+    config.fermentrackUsername[0] = '\0';
+    config.save();
+    fermentrackRegistrationError = fermentrackRegErrorT::NO_ERROR;
+    Log.notice("Fermentrack 2 registration successful. Device ID: %s\r\n", config.fermentrackDeviceID);
     return true;
 }
 
 
-
-bool send_status_to_fermentrack_2() {
+static bool send_status_to_fermentrack_2(bool& hasMessages) {
     char url[256] = "";
-    char payload[2048];
-    char response[1024];
 
     // If we aren't registered, we can't send data
     if(!ft2_is_registered())
@@ -269,6 +290,7 @@ bool send_status_to_fermentrack_2() {
     Log.verbose("Sending status to Fermentrack 2 at %s\r\n", url);
 
     // Construct the JSON payload
+    HeapBuffer payload;
     {
         JsonDocument doc;
         // Load the Tilt data from the scanner
@@ -282,170 +304,89 @@ bool send_status_to_fermentrack_2() {
         doc[Fermentrack2SettingsKeys::version] = version();
 
         // Serialize the JSON document
-        serializeJson(doc, payload, sizeof(payload));
+        payload = json_to_heap(doc);
     }
 
-    Log.info("Sending payload to Fermentrack 2: %s\r\n", payload);
-
-    sendResult result = http_request(url, httpMethod::HTTP_PUT, payload, response, sizeof(response));
-
-    // If we failed to send the data, set an error code
-    if(result != sendResult::success) {
+    JsonDocument reply;
+    if (!ft2_put(url, payload, reply)) {
         fermentrackStatusError = fermentrackStatusErrorT::STATUS_ENDPOINT_ERR;
-        Log.error("Error sending status to Fermentrack 2\r\n");
+        Log.error("Invalid or missing Fermentrack 2 status response.\r\n");
         return false;
     }
 
-    JsonDocument doc;
-    deserializeJson(doc, response);
-    Log.verbose("Fermentrack 2 status response: %s\r\n", response);
-
-    if(doc["success"].is<bool>()) {
-        bool success = doc["success"].as<bool>();
-
-        if(success) {
-            // We successfully sent the device status — clear any prior error
-            // so a recovered connection isn't reported as a connection failure.
-            fermentrackStatusError = fermentrackStatusErrorT::NO_ERROR;
-            Log.verbose("Fermentrack 2 status successfully sent. Device ID: %s\r\n", config.fermentrackDeviceID);
-
-            // Check if there are messages to retrieve
-            if(doc["has_messages"].is<bool>()) {
-                fermentrackMessageFlags.hasMessages = doc["has_messages"].as<bool>();
-                if(fermentrackMessageFlags.hasMessages) {
-                    Log.info("Fermentrack 2 has messages for this device\r\n");
-                }
-            }
-        } else {
-            // We didn't succeed (something happened on Fermentrack's end)
-            fermentrackStatusError = (fermentrackStatusErrorT) doc["msg_code"].as<uint8_t>();
-            Log.warning("Fermentrack 2 status failed to send with error code %d\r\n", fermentrackStatusError);
-        }
-    } else {
-        // Invalid response
-        fermentrackStatusError = fermentrackStatusErrorT::STATUS_ENDPOINT_ERR;
+    if (!reply["success"].as<bool>()) {
+        const auto code = reply["msg_code"].as<uint8_t>();
+        fermentrackStatusError = code <= static_cast<uint8_t>(fermentrackStatusErrorT::RATE_LIMIT)
+            ? static_cast<fermentrackStatusErrorT>(code) : fermentrackStatusErrorT::STATUS_ENDPOINT_ERR;
+        Log.warning("Fermentrack 2 status refused with code %d.\r\n", code);
+        return false;
     }
 
+    fermentrackStatusError = fermentrackStatusErrorT::NO_ERROR;
+    Log.verbose("Fermentrack 2 status successfully sent.\r\n");
+    hasMessages = reply["has_messages"] | false;
     return true;
 }
 
-bool process_messages_on_fermentrack_2() {
-    char url[256] = "";
-    char response[2048];
+static bool message_request(const char* url, httpMethod method, const char* payload, JsonDocument& reply) {
+    HeapBuffer response = heap_buffer(FT2_LARGE_RESPONSE_SIZE);
+    if (!response || http_request(url, method, payload, response.get(), FT2_LARGE_RESPONSE_SIZE) != sendResult::success)
+        return false;
+    return !deserializeJson(reply, response.get()) && (reply["success"] | false);
+}
 
-    // Check if we have messages to retrieve
-    if(!fermentrackMessageFlags.hasMessages)
+static bool fetch_and_clear_messages(FermentrackMessages& pending) {
+    char url[320];  // Includes both credentials in the GET query.
+    if (!ft2_is_registered() ||
+        !ft2_get_url(url, sizeof(url), FermentrackAPIEndpoints::messages,
+                     config.fermentrackDeviceID, config.fermentrackAPIKey))
         return false;
 
-    // Clear the flag immediately to prevent re-processing
-    fermentrackMessageFlags.hasMessages = false;
-
-    // If we aren't registered, we can't retrieve messages
-    if(!ft2_is_registered())
-        return false;
-
-    // Build the URL with query parameters for device ID and API key
-    if(!ft2_get_url(url, sizeof(url), FermentrackAPIEndpoints::messages, config.fermentrackDeviceID, config.fermentrackAPIKey))
-        return false;
-
-    Log.notice("Retrieving messages from Fermentrack 2 at %s\r\n", url);
-
-    // Use HTTP GET to retrieve messages
-    sendResult result = http_request(url, httpMethod::HTTP_GET, "", response, sizeof(response));
-
-    if(result != sendResult::success) {
-        Log.error("Error retrieving messages from Fermentrack 2\r\n");
+    JsonDocument reply;
+    if (!message_request(url, httpMethod::HTTP_GET, "", reply) || !reply["messages"].is<JsonObject>()) {
+        Log.error("Error retrieving messages from Fermentrack 2.\r\n");
         return false;
     }
 
-    JsonDocument doc;
-    deserializeJson(doc, response);
-    Log.verbose("Fermentrack 2 messages response: %s\r\n", response);
-
-    if(doc["success"].is<bool>()) {
-        bool success = doc["success"].as<bool>();
-
-        if(success) {
-            // Process the messages
-            if(doc["messages"].is<JsonObject>()) {
-                JsonObject messages = doc["messages"].as<JsonObject>();
-                
-                // Set the message flags based on the response
-                if(messages["reset_connection"].is<bool>()) {
-                    fermentrackMessageFlags.pendingResetConnection = messages["reset_connection"].as<bool>();
-                    if(fermentrackMessageFlags.pendingResetConnection) {
-                        Log.info("Received reset_connection message from Fermentrack 2\r\n");
-                    }
-                }
-                
-                if(messages["restart_device"].is<bool>()) {
-                    fermentrackMessageFlags.pendingRestartDevice = messages["restart_device"].as<bool>();
-                    if(fermentrackMessageFlags.pendingRestartDevice) {
-                        Log.info("Received restart_device message from Fermentrack 2\r\n");
-                    }
-                }
-                
-                // Check for per-color sync_calibration flags
-                for(uint8_t color = 0; color < 8; color++) {
-                    char flag_name[32];
-                    snprintf(flag_name, sizeof(flag_name), "sync_calibration_%s", api_color_names[color]);
-                    
-                    if(messages[flag_name].is<bool>()) {
-                        fermentrackMessageFlags.pendingSyncCalibration[color] = messages[flag_name].as<bool>();
-                        if(fermentrackMessageFlags.pendingSyncCalibration[color]) {
-                            Log.info("Received sync_calibration_%s message from Fermentrack 2\r\n", api_color_names[color]);
-                        }
-                    }
-                }
-
-                // Now PATCH the message flags to false on the remote
-                JsonDocument patch_doc;
-                char patch_payload[512];
-
-                patch_doc[Fermentrack2SettingsKeys::apiKey] = config.fermentrackAPIKey;
-                patch_doc[Fermentrack2SettingsKeys::deviceID] = config.fermentrackDeviceID;
-                patch_doc["reset_connection"] = false;
-                patch_doc["restart_device"] = false;
-
-                // Clear per-color sync_calibration flags
-                for(uint8_t color = 0; color < 8; color++) {
-                    char flag_name[32];
-                    snprintf(flag_name, sizeof(flag_name), "sync_calibration_%s", api_color_names[color]);
-                    patch_doc[flag_name] = false;
-                }
-
-                serializeJson(patch_doc, patch_payload, sizeof(patch_payload));
-
-                // Get the base URL for the messages endpoint
-                if(ft2_get_url(url, sizeof(url), FermentrackAPIEndpoints::messages)) {
-                    char patch_response[256];
-                    sendResult patch_result = http_request(url, httpMethod::HTTP_PATCH, patch_payload, patch_response, sizeof(patch_response));
-
-                    if(patch_result == sendResult::success) {
-                        Log.verbose("Successfully cleared message flags on Fermentrack 2\r\n");
-                    } else {
-                        Log.error("Error clearing message flags on Fermentrack 2\r\n");
-                    }
-                }
-            }
-        } else {
-            Log.warning("Failed to retrieve messages from Fermentrack 2 with error code %d\r\n", doc["msg_code"].as<uint8_t>());
-        }
-    } else {
-        // Invalid response
-        Log.error("Invalid response when retrieving messages from Fermentrack 2\r\n");
+    // Clear only requested flags. Touching unrelated calibration flags can
+    // fail on servers with multiple Tilts of one color, or erase newer work.
+    JsonObjectConst messages = reply["messages"].as<JsonObjectConst>();
+    JsonDocument patch;
+    pending.resetConnection = messages["reset_connection"] | false;
+    pending.restartDevice = messages["restart_device"] | false;
+    if (pending.resetConnection) patch["reset_connection"] = false;
+    if (pending.restartDevice) patch["restart_device"] = false;
+    for (uint8_t color = 0; color < TILT_COLORS; ++color) {
+        char key[32];
+        snprintf(key, sizeof(key), "sync_calibration_%s", api_color_names[color]);
+        pending.syncCalibration[color] = messages[key] | false;
+        if (pending.syncCalibration[color]) patch[key] = false;
     }
+    if (patch.size() == 0)
+        return !patch.overflowed();
 
-    // Action the messages we retrieved
-    action_fermentrack_messages();
+    if (!ft2_is_registered() || !ft2_get_url(url, sizeof(url), FermentrackAPIEndpoints::messages))
+        return false;
+    patch[Fermentrack2SettingsKeys::apiKey] = config.fermentrackAPIKey;
+    patch[Fermentrack2SettingsKeys::deviceID] = config.fermentrackDeviceID;
+    if (patch.overflowed())
+        return false;
 
-    return true;
+    // A restart or disconnect must not run while it is still queued upstream.
+    // On failure the next check-in will fetch the server's current commands.
+    HeapBuffer payload = json_to_heap(patch);
+    if (!payload || !message_request(url, httpMethod::HTTP_PATCH, payload.get(), reply)) {
+        Log.error("Fermentrack 2 did not confirm clearing messages. Skipping commands.\r\n");
+        return false;
+    }
+    // A local settings change during the request can invalidate this registration.
+    return ft2_is_registered();
 }
 
 
-void action_fermentrack_messages() {
+static void action_fermentrack_messages(const FermentrackMessages& pending) {
     // Process the reset_connection message first
-    if(fermentrackMessageFlags.pendingResetConnection) {
+    if(pending.resetConnection) {
         Log.notice("Resetting Fermentrack 2 connection\r\n");
         
         // Clear all Fermentrack 2 settings
@@ -461,16 +402,13 @@ void action_fermentrack_messages() {
         // Save the cleared configuration
         config.save();
         
-        // Clear the flag
-        fermentrackMessageFlags.pendingResetConnection = false;
-        
         Log.notice("Fermentrack 2 connection has been reset\r\n");
     }
     
     // Process per-color sync_calibration messages
     bool anySyncCompleted = false;
-    for(uint8_t color = 0; color < 8; color++) {
-        if(fermentrackMessageFlags.pendingSyncCalibration[color]) {
+    for(uint8_t color = 0; color < TILT_COLORS; color++) {
+        if(pending.syncCalibration[color]) {
             Log.notice("Syncing calibration data for %s Tilt from Fermentrack 2\r\n", tilt_color_names[color]);
             
             // Retrieve calibration coefficients from Fermentrack
@@ -479,8 +417,6 @@ void action_fermentrack_messages() {
             // Retrieve calibration points from Fermentrack
             ft2_get_calibration_points(color);
             
-            // Clear the flag for this color
-            fermentrackMessageFlags.pendingSyncCalibration[color] = false;
             anySyncCompleted = true;
         }
     }
@@ -492,12 +428,11 @@ void action_fermentrack_messages() {
     }
     
     // Process the restart_device message last, as it will restart the device
-    if(fermentrackMessageFlags.pendingRestartDevice) {
+    if(pending.restartDevice) {
         Log.notice("Restarting device as requested by Fermentrack 2\r\n");
 
         // ESP-IDF restart function
         esp_restart();
-        // Note: The pendingRestartDevice flag will be cleared when the device restarts
     }
 }
 
@@ -505,7 +440,6 @@ void action_fermentrack_messages() {
 // Retrieve calibration coefficients from Fermentrack for a specific Tilt
 bool ft2_get_calibration_coefficients(uint8_t color) {
     char url[512] = "";
-    char response[1024];
 
     // If we aren't registered, we can't retrieve coefficients
     if(!ft2_is_registered())
@@ -518,20 +452,18 @@ bool ft2_get_calibration_coefficients(uint8_t color) {
     }
 
     // Build the URL with query parameters for device ID, API key, and color
-    char temp_url[256];
-    if(!ft2_get_url(temp_url, sizeof(temp_url), FermentrackAPIEndpoints::calibrationCoefficients))
+    if(!ft2_get_url(url, sizeof(url), FermentrackAPIEndpoints::calibrationCoefficients, config.fermentrackDeviceID, config.fermentrackAPIKey))
         return false;
-
-    snprintf(url, sizeof(url), "%s?%s=%s&%s=%s&color=%s",
-             temp_url,
-             Fermentrack2SettingsKeys::deviceID, config.fermentrackDeviceID,
-             Fermentrack2SettingsKeys::apiKey, config.fermentrackAPIKey,
-             tilt_color_names[color]);
+    strlcat(url, "&color=", sizeof(url));
+    strlcat(url, tilt_color_names[color], sizeof(url));
 
     Log.notice("Retrieving calibration coefficients from Fermentrack 2 at %s\r\n", url);
 
     // Use HTTP GET to retrieve coefficients
-    sendResult result = http_request(url, httpMethod::HTTP_GET, "", response, sizeof(response));
+    HeapBuffer response = heap_buffer(FT2_RESPONSE_SIZE);
+    if(!response)
+        return false;
+    sendResult result = http_request(url, httpMethod::HTTP_GET, "", response.get(), FT2_RESPONSE_SIZE);
 
     if(result != sendResult::success) {
         Log.error("Error retrieving calibration coefficients from Fermentrack 2\r\n");
@@ -539,8 +471,8 @@ bool ft2_get_calibration_coefficients(uint8_t color) {
     }
 
     JsonDocument doc;
-    deserializeJson(doc, response);
-    Log.verbose("Fermentrack 2 calibration coefficients response: %s\r\n", response);
+    deserializeJson(doc, response.get());
+    Log.verbose("Fermentrack 2 calibration coefficients response: %s\r\n", response.get());
 
     // Check if successful
     if(doc["success"].is<bool>() && doc["success"].as<bool>()) {
@@ -623,7 +555,6 @@ bool ft2_set_calibration_coefficients(uint8_t color, double x0, double x1, doubl
 // Retrieve calibration points from Fermentrack for a specific Tilt (for future use)
 bool ft2_get_calibration_points(uint8_t color) {
     char url[512] = "";
-    char response[2048];
 
     // If we aren't registered, we can't retrieve points
     if(!ft2_is_registered())
@@ -636,20 +567,18 @@ bool ft2_get_calibration_points(uint8_t color) {
     }
 
     // Build the URL with query parameters for device ID, API key, and color
-    char temp_url[256];
-    if(!ft2_get_url(temp_url, sizeof(temp_url), FermentrackAPIEndpoints::calibrationPoints))
+    if(!ft2_get_url(url, sizeof(url), FermentrackAPIEndpoints::calibrationPoints, config.fermentrackDeviceID, config.fermentrackAPIKey))
         return false;
-
-    snprintf(url, sizeof(url), "%s?%s=%s&%s=%s&color=%s",
-             temp_url,
-             Fermentrack2SettingsKeys::deviceID, config.fermentrackDeviceID,
-             Fermentrack2SettingsKeys::apiKey, config.fermentrackAPIKey,
-             tilt_color_names[color]);
+    strlcat(url, "&color=", sizeof(url));
+    strlcat(url, tilt_color_names[color], sizeof(url));
 
     Log.notice("Retrieving calibration points from Fermentrack 2 at %s\r\n", url);
 
     // Use HTTP GET to retrieve points
-    sendResult result = http_request(url, httpMethod::HTTP_GET, "", response, sizeof(response));
+    HeapBuffer response = heap_buffer(FT2_LARGE_RESPONSE_SIZE);
+    if(!response)
+        return false;
+    sendResult result = http_request(url, httpMethod::HTTP_GET, "", response.get(), FT2_LARGE_RESPONSE_SIZE);
 
     if(result != sendResult::success) {
         Log.error("Error retrieving calibration points from Fermentrack 2\r\n");
@@ -657,8 +586,8 @@ bool ft2_get_calibration_points(uint8_t color) {
     }
 
     JsonDocument doc;
-    deserializeJson(doc, response);
-    Log.verbose("Fermentrack 2 calibration points response: %s\r\n", response);
+    deserializeJson(doc, response.get());
+    Log.verbose("Fermentrack 2 calibration points response: %s\r\n", response.get());
 
     // Check if successful and process points
     if(doc["success"].is<bool>() && doc["success"].as<bool>()) {
@@ -693,12 +622,10 @@ bool ft2_get_calibration_points(uint8_t color) {
             }
             
             // Save to file using POSIX API
-            FILE *file = fopen(filename, "w");
+            HeapBuffer jsonBuffer = json_to_heap(calDoc);
+            FILE *file = jsonBuffer ? fopen(filename, "w") : nullptr;
             if(file) {
-                // Serialize to a buffer first, then write
-                char jsonBuffer[2048];
-                size_t len = serializeJson(calDoc, jsonBuffer, sizeof(jsonBuffer));
-                fwrite(jsonBuffer, 1, len, file);
+                fwrite(jsonBuffer.get(), 1, strlen(jsonBuffer.get()), file);
                 fclose(file);
                 Log.notice("Updated %d calibration points for %s Tilt\r\n",
                            points.size(), tilt_color_names[color]);
@@ -811,8 +738,6 @@ bool ft2_delete_calibration_point(uint8_t color, double sensor_gravity) {
 // Replace all calibration points on Fermentrack for a specific Tilt color
 bool ft2_replace_all_calibration_points(uint8_t color) {
     char url[512] = "";
-    char payload[2048];
-    char response[1024];
 
     // If we aren't registered, we can't replace points
     if(!ft2_is_registered())
@@ -866,11 +791,14 @@ bool ft2_replace_all_calibration_points(uint8_t color) {
         }
     }
 
-    serializeJson(doc, payload, sizeof(payload));
+    HeapBuffer payload = json_to_heap(doc);
+    HeapBuffer response = heap_buffer(FT2_RESPONSE_SIZE);
+    if(!payload || !response)
+        return false;
 
     Log.verbose("Sending %d calibration points to Fermentrack 2\r\n", points.size());
 
-    sendResult result = http_request(url, httpMethod::HTTP_PUT, payload, response, sizeof(response));
+    sendResult result = http_request(url, httpMethod::HTTP_PUT, payload.get(), response.get(), FT2_RESPONSE_SIZE);
 
     if(result != sendResult::success) {
         Log.error("Error replacing calibration points on Fermentrack 2\r\n");
@@ -878,8 +806,8 @@ bool ft2_replace_all_calibration_points(uint8_t color) {
     }
 
     JsonDocument responseDoc;
-    deserializeJson(responseDoc, response);
-    Log.verbose("Fermentrack 2 calibration points replacement response: %s\r\n", response);
+    deserializeJson(responseDoc, response.get());
+    Log.verbose("Fermentrack 2 calibration points replacement response: %s\r\n", response.get());
 
     // Check if successful
     if(responseDoc["success"].is<bool>() && responseDoc["success"].as<bool>()) {

@@ -1,6 +1,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <new>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -16,6 +17,23 @@
 #include "send_json_str.h"
 #include "url_utils.h"
 #include "version.h"
+
+HeapBuffer heap_buffer(size_t size) {
+    HeapBuffer buffer((char*)malloc(size));
+    if (buffer)
+        buffer[0] = '\0';
+    else
+        Log.error("heap_buffer: Failed to allocate %d bytes\r\n", (int)size);
+    return buffer;
+}
+
+HeapBuffer json_to_heap(const ArduinoJson::JsonDocument& doc) {
+    const size_t size = ArduinoJson::measureJson(doc) + 1; // +1 for null terminator
+    HeapBuffer buffer = heap_buffer(size);
+    if (buffer)
+        ArduinoJson::serializeJson(doc, buffer.get(), size);
+    return buffer;
+}
 
 // Structure to hold response data during HTTP event handling
 struct HttpResponseContext {
@@ -109,7 +127,13 @@ void get_useragent(char *ua, size_t size) {
 // Builds a URL with resolved IP address for mDNS hostnames. This is needed
 // because esp_http_client doesn't support mDNS resolution directly.
 static bool buildResolvedUrl(const char* originalUrl, char* resolvedUrl, size_t bufferSize) {
-    ParsedUrl parsed;
+    // ParsedUrl is over 1 KB, so keep it off the stack
+    std::unique_ptr<ParsedUrl> parsedUrl(new (std::nothrow) ParsedUrl);
+    if (!parsedUrl) {
+        Log.error("buildResolvedUrl: Failed to allocate memory\r\n");
+        return false;
+    }
+    ParsedUrl& parsed = *parsedUrl;
     if (!parseUrl(originalUrl, &parsed)) {
         // If parsing fails, use original URL and let esp_http_client handle it
         strlcpy(resolvedUrl, originalUrl, bufferSize);
@@ -177,8 +201,9 @@ sendResult http_request(const char* url, httpMethod method, const char* payload,
     }
 
     // Resolve mDNS hostnames
-    char resolvedUrl[512];
-    if (!buildResolvedUrl(url, resolvedUrl, sizeof(resolvedUrl))) {
+    constexpr size_t RESOLVED_URL_SIZE = 512;
+    HeapBuffer resolvedUrl = heap_buffer(RESOLVED_URL_SIZE);
+    if (!resolvedUrl || !buildResolvedUrl(url, resolvedUrl.get(), RESOLVED_URL_SIZE)) {
         return sendResult::failure;
     }
 
@@ -188,9 +213,9 @@ sendResult http_request(const char* url, httpMethod method, const char* payload,
 
     // Log the request appropriately based on whether we have a payload
     if (payload_len > 0) {
-        Log.info("http_request: Sending %s with payload to %s\r\n", httpMethodToString(method), resolvedUrl);
+        Log.info("http_request: Sending %s with payload to %s\r\n", httpMethodToString(method), resolvedUrl.get());
     } else {
-        Log.info("http_request: Sending %s to %s\r\n", httpMethodToString(method), resolvedUrl);
+        Log.info("http_request: Sending %s to %s\r\n", httpMethodToString(method), resolvedUrl.get());
     }
 
     vTaskDelay(pdMS_TO_TICKS(1));  // Yield before we lock up the radio
@@ -212,9 +237,14 @@ sendResult http_request(const char* url, httpMethod method, const char* payload,
 
     // Configure the HTTP client
     esp_http_client_config_t config = {};
-    config.url = resolvedUrl;
+    config.url = resolvedUrl.get();
     config.timeout_ms = options.timeoutMs;
-    config.disable_auto_redirect = false;
+    // Apps Script returns a one-use result URL. ESP-IDF's automatic redirect
+    // would resend the reading, and its default 512-byte request line can be too short.
+    config.disable_auto_redirect = options.fetchPostResult;
+    if (options.fetchPostResult) {
+        config.buffer_size_tx = 2048;
+    }
     config.event_handler = http_event_handler;
     config.user_data = &responseCtx;
 
@@ -269,6 +299,23 @@ sendResult http_request(const char* url, httpMethod method, const char* payload,
 
     // Perform the request
     esp_err_t err = esp_http_client_perform(client);
+
+    if (err == ESP_OK && options.fetchPostResult && method == httpMethod::HTTP_POST) {
+        const int status = esp_http_client_get_status_code(client);
+        if (status == HttpStatus_Found || status == HttpStatus_SeeOther) {
+            // Consume the entire redirect before changing hosts. Discard its
+            // HTML body so the caller sees only the JSON from the second request.
+            responseCtx.bytes_received = 0;
+            httpResponseBuf[0] = '\0';
+            err = esp_http_client_set_post_field(client, nullptr, 0);
+            if (err == ESP_OK) err = esp_http_client_set_method(client, HTTP_METHOD_GET);
+            if (err == ESP_OK) err = esp_http_client_set_redirection(client);
+            if (err == ESP_OK) {
+                Log.info("http_request: Following %d with GET.\r\n", status);
+                err = esp_http_client_perform(client);
+            }
+        }
+    }
 
     // esp_http_client returns ESP_ERR_NOT_SUPPORTED when it receives a 401
     // and can't auto-handle authentication. The HTTP response is still valid

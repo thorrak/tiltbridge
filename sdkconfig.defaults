@@ -51,5 +51,11 @@ CONFIG_WIFI_CFG_WEBUI_CUSTOM_PATH=""
 CONFIG_WIFI_CFG_ENABLE_NETWORK_PROVISIONING=y
 CONFIG_WIFI_CFG_NETWORK_PROVISIONING_BLE=y
 
+# Improv WiFi is deliberately not used: TiltBridge provisions over native BLE
+# (above) and the SoftAP captive portal only. Both are the library default;
+# stated here so a library default change cannot turn them on.
+# CONFIG_WIFI_CFG_ENABLE_IMPROV_BLE is not set
+# CONFIG_WIFI_CFG_ENABLE_IMPROV_SERIAL is not set
+
 # Required due to a bug in ESP-IDF v5.5.3 that causes Bluetooth instability under load (e.g. during WiFi provisioning).
 CONFIG_BT_NIMBLE_HS_FLOW_CTRL=n

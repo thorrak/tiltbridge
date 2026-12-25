@@ -108,12 +108,17 @@ void dataSendHandler::createTimers() {
 }
 
 void dataSendHandler::startTimer(TimerHandle_t timer, uint32_t periodSeconds) {
-    if (timer != nullptr) {
-        // Stop the timer first (without triggering callback) to ensure clean restart
-        xTimerStop(timer, 0);
-        // Change period and start - xTimerChangePeriod implicitly starts the timer
-        xTimerChangePeriod(timer, pdMS_TO_TICKS(periodSeconds * 1000), 0);
+    if (!timer) return;
+    const TickType_t ticks = sendTimerTicks(periodSeconds);
+    if (!ticks) {
+        Log.error("Invalid send interval for %s.\r\n", pcTimerGetName(timer));
+        return;
     }
+    // xTimerChangePeriod also restarts an active timer.
+    if (xTimerChangePeriod(timer, ticks, 0) == pdPASS)
+        Log.verbose("Send timer %s: %l ticks\r\n", pcTimerGetName(timer), (long)ticks);
+    else
+        Log.error("Failed to schedule %s.\r\n", pcTimerGetName(timer));
 }
 
 void dataSendHandler::init()
@@ -423,12 +428,23 @@ bool dataSendHandler::send_to_brewstatus()
     const int payload_size = 512;
     char payload[payload_size];
 
-    if (send_brewStatus && ! send_lock)
+    if (send_brewStatus && !send_lock)
     {
-        // Brew Status
+        const bool enabled = strlen(config.brewstatusURL) > BREWSTATUS_MIN_URL_LENGTH;
+        if (enabled && !is_time_synced()) {
+            // Leave one send pending. The next loop after sync will use the
+            // latest readings, without blocking the other senders or scanning.
+            static bool warned = false;
+            if (!warned) {
+                Log.warning("Waiting for SNTP before sending to BrewStatus.\r\n");
+                warned = true;
+            }
+            return false;
+        }
+
         send_brewStatus = false;
         send_lock = true;
-        if (strlen(config.brewstatusURL) > BREWSTATUS_MIN_URL_LENGTH) {
+        if (enabled) {
             Log.verbose("Calling send to Brew Status.\r\n");
 
             // The payload should look like this when sent to Brewstatus:
@@ -482,8 +498,6 @@ bool dataSendHandler::send_to_google()
         send_lock = true;
 
         JsonDocument payload;
-        char payload_string[GSHEETS_JSON];
-        JsonDocument retval;
         int numSent = 0;
 
         // The google sheets handler only fires if we have both a Google Scripts URL to post to, and an email address.
@@ -492,7 +506,7 @@ bool dataSendHandler::send_to_google()
             printMem();
 
             tilt_scanner.drop_expired_tilts();
-            int16_t httpCode = 0;
+            SendError error = SEND_OK;
             bool attempted = false;
 
             for(tiltHydrometer & th : tilt_scanner.m_tilt_devices) {
@@ -514,39 +528,53 @@ bool dataSendHandler::send_to_google()
                     payload["Email"] = config.scriptsEmail; // The gmail email address associated with the script on google
                     payload["tzOffset"] = config.TZoffset;
 
-                    serializeJson(payload, payload_string);
+                    attempted = true;
+                    HeapBuffer payload_string = json_to_heap(payload);
+                    HeapBuffer response = heap_buffer(GSHEETS_RESPONSE_SIZE);
                     payload.clear();
+                    if (!payload_string || !response) {
+                        error = SEND_ERR_OTHER;
+                        result = false;
+                        continue;
+                    }
 
                     Log.verbose("Sending the following payload to Google Sheets (%s):\r\n\t\t%s\r\n",
-                               tilt_color_names[th.m_color], payload_string);
+                               tilt_color_names[th.m_color], payload_string.get());
 
                     // Use unified http_request with response buffer to get doclongurl
-                    char response[1024];
                     HttpRequestOptions options;
                     options.contentType = content_json;
                     options.skipCertValidation = true;
-                    options.timeoutMs = 10000;  // 10 second timeout - Google Scripts can be slow
+                    // The first POST creates and shares a spreadsheet, which can take over 10 s.
+                    options.timeoutMs = 30000;
+                    options.fetchPostResult = true;
 
-                    attempted = true;
+                    int16_t httpCode = 0;
                     sendResult sendRes = http_request(config.scriptsURL, httpMethod::HTTP_POST,
-                                                      payload_string, response, sizeof(response), options, &httpCode);
+                                                      payload_string.get(), response.get(), GSHEETS_RESPONSE_SIZE, options, &httpCode);
 
                     if (sendRes == sendResult::success) {
-                        // POST success - parse response for doclongurl
-                        Log.verbose("HTTP Response: 200\r\nFull Response:\r\n\t%s\r\n", response);
-                        deserializeJson(retval, response);
-
-                        if(strcmp(config.gsheets_config[th.m_color].link, retval["doclongurl"].as<const char *>()) != 0) {
-                            Log.verbose("Storing new doclongurl: %s.\r\n", retval["doclongurl"].as<const char *>());
-                            strlcpy(config.gsheets_config[th.m_color].link, retval["doclongurl"].as<const char *>(), 255);
-                            config.save();
+                        // A sign-in page or a script error can also arrive with HTTP 200.
+                        JsonDocument reply;
+                        auto parseError = deserializeJson(reply, response.get());
+                        const char* link = reply["doclongurl"].as<const char*>();
+                        auto& saved = config.gsheets_config[th.m_color].link;
+                        if (parseError || !link || !*link || strlen(link) >= sizeof(saved)) {
+                            Log.error("Google Sheets response missing a usable doclongurl.\r\n");
+                            error = SEND_ERR_OTHER;
+                            result = false;
+                        } else {
+                            if (strcmp(saved, link) != 0) {
+                                strlcpy(saved, link, sizeof(saved));
+                                config.save();
+                            }
+                            numSent++;
                         }
-                        retval.clear();
-                        numSent++;
                     } else {
                         // Post generated an error
+                        error = httpCode != 0 ? httpCodeToSendError(httpCode) : SEND_ERR_CONNECTION_FAILED;
                         Log.error("Google send to %s Tilt failed. Response:\r\n%s\r\n",
-                            tilt_color_names[th.m_color], response);
+                            tilt_color_names[th.m_color], response.get());
                         result = false;
                     }
 
@@ -556,7 +584,7 @@ bool dataSendHandler::send_to_google()
 
             Log.notice("Submitted %l sheet%s to Google.\r\n", numSent, (numSent== 1) ? "" : "s");
             if (attempted)
-                setTargetStatus(TARGET_GOOGLE_SHEETS, httpCode != 0 ? httpCodeToSendError(httpCode) : SEND_ERR_CONNECTION_FAILED);
+                setTargetStatus(TARGET_GOOGLE_SHEETS, error);
         }
         startTimer(gSheetsTimer, GSCRIPTS_DELAY); // Set up subsequent send to Google Sheets
 
@@ -586,9 +614,8 @@ bool dataSendHandler::send_to_influxdb()
                      config.influxdbURL, config.influxdbOrg, config.influxdbBucket);
 
             // Build line protocol data
-            char lineData[2048];
+            HeapBuffer lineData = heap_buffer(INFLUXDB_DATA_SIZE);
             size_t lineDataLen = 0;
-            lineData[0] = '\0';
 
             tilt_scanner.drop_expired_tilts();
             for(tiltHydrometer & th : tilt_scanner.m_tilt_devices) {
@@ -609,8 +636,8 @@ bool dataSendHandler::send_to_influxdb()
                         gravity, temp, config.tempUnit, battery_str);
 
                 // Append to lineData if there's room
-                if (lineDataLen + lineLen < sizeof(lineData) - 1) {
-                    strlcat(lineData, line, sizeof(lineData));
+                if (lineData && lineDataLen + lineLen < INFLUXDB_DATA_SIZE - 1) {
+                    strlcat(lineData.get(), line, INFLUXDB_DATA_SIZE);
                     lineDataLen += lineLen;
                 }
             }
@@ -629,7 +656,7 @@ bool dataSendHandler::send_to_influxdb()
 
                 // Send the data
                 int16_t httpCode = 0;
-                sendResult sendRes = http_request(writeURL, httpMethod::HTTP_POST, lineData, nullptr, 0, options, &httpCode);
+                sendResult sendRes = http_request(writeURL, httpMethod::HTTP_POST, lineData.get(), nullptr, 0, options, &httpCode);
 
                 if (sendRes == sendResult::success) {
                     Log.notice("Completed send to InfluxDB.\r\n");

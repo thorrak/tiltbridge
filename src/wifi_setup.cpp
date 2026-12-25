@@ -2,11 +2,13 @@
 #include <freertos/event_groups.h>
 #include <freertos/task.h>
 
+#include <atomic>
 #include <cstring>
 #include <esp_timer.h>
 #include <esp_system.h>
 #include <esp_wifi.h>
 #include <esp_netif.h>
+#include <esp_netif_sntp.h>
 #include <esp_event.h>
 #include <wifi_provisioning/manager.h>
 #include "mdns_setup.h"
@@ -82,11 +84,42 @@ static void on_wifi_connected(void *arg, esp_event_base_t base, int32_t event_id
     Log.notice("WiFi connected to %s, channel %d, RSSI %d\r\n", info->ssid, info->channel, info->rssi);
 }
 
+// The sync callback runs on the TCP/IP task, while senders run on loopTask.
+static std::atomic<bool> clock_synced{false};
+
+bool is_time_synced() {
+    return clock_synced.load();
+}
+
+static void start_time_sync() {
+    // GOT_IP can repeat. Keep one client and let lwIP handle retries and
+    // periodic updates. A WiFi outage does not invalidate an already set clock.
+    static bool started = false;
+    if (started) {
+        return;
+    }
+
+    esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("time.google.com");
+    sntp.wait_for_sync = false;
+    sntp.sync_cb = [](struct timeval *) {
+        clock_synced.store(true);
+        ESP_LOGI("tiltbridge", "SNTP clock synchronized");
+    };
+
+    const esp_err_t err = esp_netif_sntp_init(&sntp);
+    if (err == ESP_OK) {
+        started = true;
+    } else {
+        Log.error("Failed to start SNTP: %s\r\n", esp_err_to_name(err));
+    }
+}
+
 // Event callback for WiFi got IP
 static void on_wifi_got_ip(void *arg, esp_event_base_t base, int32_t event_id, void *data) {
     // wait_connected() wakes before queued events are delivered. Seeing this
     // event ensures earlier provisioning-start events have updated the bits.
     xEventGroupSetBits(ble_handoff_events, WIFI_IP_EVENT_SEEN);
+    start_time_sync();
     wifi_status_t status;
     if (wifi_cfg_get_status(&status) == ESP_OK) {
         Log.notice("WiFi got IP: %s\r\n", status.ip);

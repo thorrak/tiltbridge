@@ -173,76 +173,96 @@ Following the first data transmission, you can easily check in Brewer's Friend t
 Setting up TiltBridge for Google Sheets
 ---------------------------------------
 
-Similar to TiltPi or the Tilt Hydrometer app, TiltBridge supports logging to Google Sheets. Setting up Google Sheets is
-more involved than other services, but provides a free, easily accessible cloud data service.
-
-.. note:: If you are looking for an easier way to log TiltBridge data to the cloud, I recommend checking out `Fermentrack.net`_.
-
-
+The Tilt Cloud template uses a master spreadsheet to keep a list of beer logs.
+Its attached Google Apps Script receives readings from TiltBridge and writes
+them to a separate spreadsheet for each beer. You can use one deployment
+for several Tilts.
 
 Preparing Google Sheets to Receive Data
 ***************************************
 
-The first step in Google Sheets integration is preparing Google Sheets to receive the data. Google Sheets requires the
-use of a Gmail or Google Apps for Domains account. This preparation step only needs to be done once per Google Account
-and once complete can be used with multiple Tilts, TiltBridges, and beer logs.
+#. Sign in to the Google account that will own the logs. Open the
+   `Tilt Cloud App for TiltBridge <https://docs.google.com/spreadsheets/d/1IBzUfs7zw_eNfaTvBTGT3Lhivy1DRLcQeS_vssGY4jg/>`_.
+#. Choose :menuselection:`File --> Make a copy`. Name the master spreadsheet,
+   check the destination folder and click **Make a copy**. The attached
+   Apps Script comes with the copy.
+#. Open your copy and choose :menuselection:`Extensions --> Apps Script`.
+   Review the code in **Code.gs** and the permissions under
+   :menuselection:`Overview --> Project OAuth Scopes` before you deploy it.
 
-#. Open the `Tilt Cloud App for TiltBridge <https://docs.google.com/spreadsheets/d/1IBzUfs7zw_eNfaTvBTGT3Lhivy1DRLcQeS_vssGY4jg/>`_ on Google Sheets. If prompted to login, log into your Gmail or Google Apps for Domains account.
-#. As prompted, go to the ``File`` Menu, and select ``Make a Copy``
-#. Enter a name for this sheet (it will be the master sheet to coordinate all your beer logs) and click ``OK``
-#. The copy you just made will open in a new window. Go to the ``Tools`` menu and select ``Script Editor``
+.. warning::
 
-This will then open the Google Script editor. Before you can begin logging to Google Sheets, you need to "publish" the
-script that will receive the incoming data. To do so, you can follow these instructions (which are the same as those at
-the top of the window that appears):
+   The template requests permission to manage all your Google Drive files and
+   spreadsheets, see your primary email address and send email as you.
+   Consider using a dedicated account. The web app runs as its owner and
+   accepts requests without signing in. Anyone with the web app URL can
+   submit data. Keep that URL private.
 
-#. Go to the ``Deploy`` menu and select ``New Deployment``
-#. In the dialog that pops up, choose ``Web App`` on the left. If you do not see ``Web App``, click the gear icon next to ``Select Type`` and ensure ``Web App`` is checked.
-#. Enter description as "TiltBridge Google Sheets" (or whatever you prefer).
-#. Ensure ``Execute As`` is set to "Me" and ``Who Has Access`` is set to "Anyone"
-#. Click ``Deploy``
-#. Click ``Authorize Access``. A new dialog will pop up. Choose your Google account.
-#. Second dialog *may* appear indicating "Google hasn't verified this app". If it does, click ``Advanced`` and then select ``Go to Tilt Cloud Template for TiltBridge (unsafe)``
-#. A dialog box with permission requests will appear. Select ``Allow``.
-#. The new Deployment summary appears. Copy the URL under Web App - the URL should end in ``/exec``
+   The template makes each new beer log viewable by anyone with its link,
+   grants edit access to the email address in the request and sends that
+   address a notification. You do not need to share the master spreadsheet.
 
-This URL is the URL you will need to paste into the ``Google Script URL`` field on the settings page of your TiltBridge (below).
+Deploying the Web App
+*********************
 
+#. In Apps Script choose :menuselection:`Deploy --> New deployment`.
+   Select **Web app**. If it is missing, click the gear beside **Select type**
+   to enable it.
+#. Enter a description. Set **Execute as** to **Me** and **Who has access**
+   to **Anyone**. TiltBridge cannot sign in to Google. If your organization
+   restricts anonymous access, check with your administrator.
+#. Click **Deploy**. If prompted, choose **Authorize access** and select
+   the account that owns the copy. Review the project name and requested
+   permissions. If you trust the script and agree to the access, select the
+   requested permissions and click **Continue**.
+#. Copy the **Web app URL** ending in ``/exec``. To find it again, use
+   :menuselection:`Deploy --> Manage deployments` and select the active
+   deployment. The editor URL, deployment ID and ``/dev`` test URL will not work.
+#. Open the ``/exec`` URL in a private browser window while signed out of
+   Google. The template should display a message containing the Cloud URL.
+   Keep the original ``/exec`` URL for TiltBridge. The browser may redirect
+   you to a temporary address.
+   If you get a sign-in page, an access error or a script error, resolve it
+   before saving the URL on the bridge. An unexpected HTML response can
+   cause some firmware versions to restart repeatedly.
+
+For details, see Google's `Apps Script web app guide <https://developers.google.com/apps-script/guides/web>`_.
 
 Configuring the TiltBridge for Google Sheets
 ********************************************
 
-Once you have prepared Google Sheets to receive data pushed by the TiltBridge, you will need to update a handful of
-settings on the TiltBridge itself so that it knows where to send the data.
-
-#. On a device connected to the same network as the TiltBridge, navigate to http://tiltbridge.local/ (replace tiltbridge in this URL with the mDNS name you set during initial setup)
-#. Click ``Configure`` from the menu on the left and look for the ``Time Zone Offset`` option
-#. Ensure the correct time zone offset is entered, and click ``Update`` if needed.
-#. Click ``Cloud Targets`` from the menu on the left and choose ``Google Sheets``
-#. In the ``Google Script URL`` field paste the Google Script URL you made note of during the preparation step above
-#. Enter your Gmail (or Google Apps) email address in the ``Google Script Email`` field
-#. Click ``Update``
-
-Your TiltBridge should now be configured to send data to Google Sheets. To begin logging a Tilt you will need to enter a
-sheet name for the data to be logged to.
-
+#. Connect to the same network as your TiltBridge. Open http://tiltbridge.local/
+   or use the name or IP address you configured.
+#. Under **Configure**, check **Time Zone Offset**. Enter the offset from
+   GMT in hours and click **Update** if it needs changing.
+#. Open :menuselection:`Cloud Targets --> Google Sheets`. Paste the web app
+   URL into **Google Script URL** and enter the log owner's email address in
+   **Google Script Email Address**.
+#. Enter a **Tilt Sheet Name** for each color to log. For example, enter
+   ``Summer Ale`` in **Purple Tilt Sheet Name**. Leave unused colors blank.
+   Click **Update** once you have entered all the settings.
 
 Logging a Beer with TiltBridge and Google Sheets
 ************************************************
 
-After configuring the TiltBridge each Tilt your TiltBridge detects can be individually logged to its own sheet on Google
-Sheets. To enable logging, you will need to specify a sheet name in TiltBridge. If this sheet does not exist on Google
-Sheets it will be created. If the sheet does exist, new data points will be appended to it.
+Make sure the Tilt appears on the dashboard. Saving the configuration schedules
+a send after about five seconds. Subsequent sends are ten minutes apart.
 
-#. On a device connected to the same network as the TiltBridge, navigate to http://tiltbridge.local/ (replace tiltbridge in this URL with the mDNS name you set during initial setup)
-#. Click ``Cloud Targets`` from the menu on the left and choose ``Google Sheets``
-#. Type a name for the Google Sheet to which you want to log data points in the appropriate Tilt color's ``Tilt Sheet Name`` field and click ``Update``
+Open the **Beers** tab of the master spreadsheet. Follow the link for your
+beer and check the newest row on its **Data** tab. The template looks up
+beer names without regard to capitalization. Use a different name for each
+batch you want to keep separate. Clear a color's sheet name and click
+**Update** to stop logging that color.
 
-Once this is complete, your Tilt will begin logging data points to the sheet name you specified. If the sheet does not
-exist, it will automatically be created.
+If no reading appears, open **Executions** in Apps Script. The browser
+check runs ``doGet``. A reading from TiltBridge runs ``doPost``.
+If you see only ``doGet`` and ``onOpen``, check the URL, network connection
+and error shown under :menuselection:`Cloud Targets --> Google Sheets`.
+A TLS handshake failure prevents the reading from reaching the script.
 
-.. note:: Points are only pushed to Google Sheets once every 10 minutes. As a result, it may take up to 10 minutes for the sheet to be created or for the first points to appear.
-
+If ``doPost`` ran, check its status and the spreadsheet even if TiltBridge
+reports an error. The script can write a row before the bridge receives
+the response containing the link.
 
 
 Setting up TiltBridge for Brewfather
@@ -306,8 +326,13 @@ reported to work as of the latest release.
 Setting up TiltBridge for Brewstatus
 ------------------------------------
 
-TiltBridge is designed to allow for data to be pushed to `Brewstatus`_. This functionality was helpfully added by
-contributors to the project on `GitHub`_ and has not yet been documented.
+TiltBridge sends readings to `Brewstatus`_ with a local timestamp. Set **Time Zone Offset** to the
+current difference from UTC in whole hours. Adjust it when daylight saving time changes.
+
+After connecting to WiFi, TiltBridge synchronizes its clock with ``time.google.com`` using SNTP.
+If the first sync is delayed, TiltBridge continues scanning and sending to other targets. BrewStatus
+receives the latest readings once the clock is set. If the serial log shows that TiltBridge is waiting
+for SNTP, check that your network allows DNS lookups and outbound UDP traffic on port 123.
 
 .. note:: If you use `Brewstatus`_ and would like to help write this documentation, please reach out!
 

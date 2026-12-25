@@ -12,7 +12,6 @@ constexpr const char* tiltColorSuffixes[] = {
 
 
 namespace CalibrationKeys {
-constexpr auto applyCalibration = "applyCalibration";
 constexpr auto tempCorrect = "tempCorrect";
 }; // namespace CalibrationKeys
 

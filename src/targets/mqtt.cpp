@@ -1,7 +1,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
-#include <ctime>
+#include <esp_timer.h>
 #include <thorlog.h>
 
 #include "jsonconfig.h"
@@ -321,7 +321,7 @@ void dataSendHandler::prepare_general_payload(tiltHydrometer *th, const char* ti
 
     // Populate payload with sensor data
     payload["Color"] = tilt_color_names[th->m_color];
-    payload["uptime_seconds"] = (int)std::time(0);
+    payload["uptime_seconds"] = esp_timer_get_time() / 1000000;
     payload["fermunits"] = "SG";
     th->cal_smooth_gravity_str(gravity, sizeof(gravity));
     payload["SG"] = gravity;

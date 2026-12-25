@@ -51,6 +51,24 @@ protected:
     virtual bool getFilename(char *filename);
 };
 
+// A PUT rejects an invalid interval (zero), while loading keeps the default.
+struct SendIntervalRange {
+    uint32_t minimum;
+    uint32_t maximum;
+
+    uint32_t read(JsonVariantConst value, uint32_t fallback = 0) const {
+        if (!value.is<uint32_t>()) return fallback;
+        const uint32_t seconds = value.as<uint32_t>();
+        return seconds >= minimum && seconds <= maximum ? seconds : fallback;
+    }
+};
+
+namespace SendIntervals {
+    constexpr SendIntervalRange standard{1, UINT16_MAX};
+    constexpr SendIntervalRange legacyFermentrack{30, 43200};
+    constexpr SendIntervalRange influxdb{60, 86400};
+}
+
 class Config: public ConfigFile {
 public:
     char mdnsID[32] = "tiltbridge";
@@ -62,7 +80,6 @@ public:
     char tempUnit[2] = "F";
     char gravityUnit[3] = "SG";  // "SG" = Specific Gravity, "P" = Plato, "B" = Brix
     uint8_t smoothFactor = 60;
-    bool applyCalibration = true;
     bool tempCorrect = false;
 
     TiltCalData tilt_calibration[TILT_COLORS];
@@ -102,7 +119,7 @@ public:
     char influxdbToken[128] = "";
     char influxdbOrg[64] = "";
     char influxdbBucket[64] = "";
-    uint16_t influxdbPushEvery = 900;
+    uint32_t influxdbPushEvery = 900;
 
 
     JsonDocument to_json_external();

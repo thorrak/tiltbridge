@@ -17,6 +17,9 @@ void reconnectWiFi();
 // ESP-IDF compatible WiFi status check
 bool is_wifi_connected();
 
+// True after the first SNTP update since boot.
+bool is_time_synced();
+
 // ESP-IDF compatible local IP address retrieval
 // Writes the IP address as a string (e.g., "192.168.1.100") to ip_str
 // Returns true if successful, false if not connected

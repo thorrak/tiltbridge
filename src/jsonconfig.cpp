@@ -260,8 +260,7 @@ JsonDocument Config::to_json() {
     obj["tempUnit"] = tempUnit;
     obj[GeneralSettings::gravityUnit] = gravityUnit;
     obj["smoothFactor"] = smoothFactor;
-    obj["applyCalibration"] = applyCalibration;
-    obj["tempCorrect"] = tempCorrect;
+    obj[CalibrationKeys::tempCorrect] = tempCorrect;
 
     for(int x=0;x<TILT_COLORS;x++) {
         obj[tilt_color_names[x]]["x0"] = tilt_calibration[x].x0;
@@ -362,12 +361,8 @@ void Config::load_from_json(JsonDocument obj) {
         smoothFactor = int(obj["smoothFactor"]);
     }
 
-    if (!obj["applyCalibration"].isNull()) {
-        applyCalibration = obj["applyCalibration"];
-    }
-
-    if (!obj["tempCorrect"].isNull()) {
-        tempCorrect = obj["tempCorrect"];
+    if (!obj[CalibrationKeys::tempCorrect].isNull()) {
+        tempCorrect = obj[CalibrationKeys::tempCorrect];
     }
 
     // Loop through everything that is a "tilt-specific" setting
@@ -414,13 +409,7 @@ void Config::load_from_json(JsonDocument obj) {
         strlcpy(legacyFermentrackURL, tu, 256);
     }
 
-    if (!obj[FermentrackSettings::legacyFermentrackPushEvery].isNull()) {
-        legacyFermentrackPushEvery = int(obj[FermentrackSettings::legacyFermentrackPushEvery]);
-
-        if (legacyFermentrackPushEvery < 30 || legacyFermentrackPushEvery > 43200) {
-            legacyFermentrackPushEvery = 60;
-        }
-    }
+    legacyFermentrackPushEvery = SendIntervals::legacyFermentrack.read(obj[FermentrackSettings::legacyFermentrackPushEvery], legacyFermentrackPushEvery);
 
     // Fermentrack 2 Settings
     if (!obj[FermentrackSettings::fermentrackHostname].isNull()) {
@@ -461,10 +450,7 @@ void Config::load_from_json(JsonDocument obj) {
         strlcpy(brewstatusURL, bu, 256);
     }
 
-    if (!obj[BrewstatusSettings::brewstatusPushEvery].isNull()) {
-        int pe = obj[BrewstatusSettings::brewstatusPushEvery];
-        brewstatusPushEvery = pe;
-    }
+    brewstatusPushEvery = SendIntervals::standard.read(obj[BrewstatusSettings::brewstatusPushEvery], brewstatusPushEvery);
 
     // TaplistIO Settings
     if (!obj[TaplistioSettings::taplistioURL].isNull()) {
@@ -472,9 +458,7 @@ void Config::load_from_json(JsonDocument obj) {
         strlcpy(taplistioURL, tu, 256);
     }
 
-    if (!obj[TaplistioSettings::taplistioPushEvery].isNull()) {
-        taplistioPushEvery = obj[TaplistioSettings::taplistioPushEvery];
-    }
+    taplistioPushEvery = SendIntervals::standard.read(obj[TaplistioSettings::taplistioPushEvery], taplistioPushEvery);
 
     // Google Scripts Settings
     if (!obj[GoogleSheetsSettings::scriptsURL].isNull()) {
@@ -530,9 +514,7 @@ void Config::load_from_json(JsonDocument obj) {
         strlcpy(mqttTopic, mt, 31);
     }
 
-    if (!obj[MQTTSettings::mqttPushEvery].isNull()) {
-        mqttPushEvery = int(obj[MQTTSettings::mqttPushEvery]);
-    }
+    mqttPushEvery = SendIntervals::standard.read(obj[MQTTSettings::mqttPushEvery], mqttPushEvery);
 
     // InfluxDB Settings
     if (!obj[InfluxDBSettings::influxdbURL].isNull()) {
@@ -555,7 +537,5 @@ void Config::load_from_json(JsonDocument obj) {
         strlcpy(influxdbBucket, ib, 64);
     }
 
-    if (!obj[InfluxDBSettings::influxdbPushEvery].isNull()) {
-        influxdbPushEvery = int(obj[InfluxDBSettings::influxdbPushEvery]);
-    }
+    influxdbPushEvery = SendIntervals::influxdb.read(obj[InfluxDBSettings::influxdbPushEvery], influxdbPushEvery);
 }
