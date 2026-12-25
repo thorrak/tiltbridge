@@ -99,9 +99,8 @@ double tiltHydrometer::apply_calibration(double d_grav)
     double x0 = config.tilt_calibration[m_color].x0;
     double x1 = config.tilt_calibration[m_color].x1;
     double x2 = config.tilt_calibration[m_color].x2;
-    double x3 = config.tilt_calibration[m_color].x3;
 
-    double o_grav = x0 + x1 * d_grav + x2 * d_grav * d_grav + x3 * d_grav * d_grav * d_grav;
+    double o_grav = x0 + x1 * d_grav + x2 * d_grav * d_grav;
 
     return o_grav;
 } // apply_calibration

@@ -318,7 +318,6 @@
     "degree_constant_offset": "Konstanter Offset",
     "degree_1st_polynomial": "Polynom 1. Grades",
     "degree_2nd_polynomial": "Polynom 2. Grades",
-    "degree_3rd_polynomial": "Polynom 3. Grades",
     "function_no_points": "Keine Kalibrierpunkte",
     "function_calculation_error": "Berechnungsfehler",
     "function_no_calibration": "Keine Kalibrierung angewendet",

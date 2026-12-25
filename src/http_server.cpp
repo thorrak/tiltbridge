@@ -686,6 +686,7 @@ MAKE_PUT_HANDLER(handle_settings_targets, processTargetSettings)
 MAKE_PUT_HANDLER(handle_calibration_datapoint, processCalibrationDataPoint)
 MAKE_PUT_HANDLER(handle_calibration_coefficients, processCalibrationCoefficients)
 MAKE_PUT_HANDLER(handle_calibration_delete, processCalibrationDataDelete)
+MAKE_PUT_HANDLER(handle_calibration_replace, processCalibrationReplace)
 
 // Action handler — dispatches based on "action" field in JSON body
 static esp_err_t handle_action(httpd_req_t *req) {
@@ -795,6 +796,15 @@ void httpServer::registerCalibrationHandlers() {
         .user_ctx = NULL
     };
     idf_httpd_register_uri(&delete_uri);
+
+    // PUT: Replace the equation and all points for one color
+    httpd_uri_t replace_uri = {
+        .uri = "/api/calibration/",
+        .method = HTTP_PUT,
+        .handler = handle_calibration_replace,
+        .user_ctx = NULL
+    };
+    idf_httpd_register_uri(&replace_uri);
 
     ESP_LOGI(TAG, "Registered calibration handlers");
 }

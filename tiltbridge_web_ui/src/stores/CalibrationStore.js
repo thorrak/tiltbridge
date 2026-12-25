@@ -3,6 +3,7 @@ import { mande } from 'mande';
 import { genCSRFOptions } from './CSRF';
 import { ref } from "vue";
 import { PolynomialRegression } from 'ml-regression-polynomial';
+import { TILT_COLORS } from "@/utils/calibrationFile";
 
 export const useCalibrationStore = defineStore("CalibrationStore", () => {
     
@@ -10,8 +11,7 @@ export const useCalibrationStore = defineStore("CalibrationStore", () => {
     const calibrationCoefficients = ref({
         x0: 0,
         x1: 1,
-        x2: 0,
-        x3: 0
+        x2: 0
     });
     const calibrationError = ref(false);
     const loaded = ref(false);
@@ -88,8 +88,7 @@ export const useCalibrationStore = defineStore("CalibrationStore", () => {
                 return {
                     x0: 0,
                     x1: 1,
-                    x2: 0,
-                    x3: 0
+                    x2: 0
                 };
             }
 
@@ -103,8 +102,7 @@ export const useCalibrationStore = defineStore("CalibrationStore", () => {
                 return {
                     x0: averageOffset,
                     x1: 1,
-                    x2: 0,
-                    x3: 0
+                    x2: 0
                 };
             }
 
@@ -113,8 +111,7 @@ export const useCalibrationStore = defineStore("CalibrationStore", () => {
                 return {
                     x0: offset,
                     x1: 1,
-                    x2: 0,
-                    x3: 0
+                    x2: 0
                 };
             }
 
@@ -127,8 +124,7 @@ export const useCalibrationStore = defineStore("CalibrationStore", () => {
             return {
                 x0: coefficients[0] || 0,
                 x1: coefficients[1] || 1,
-                x2: coefficients[2] || 0,
-                x3: 0
+                x2: coefficients[2] || 0
             };
         } catch (error) {
             return null;
@@ -142,8 +138,7 @@ export const useCalibrationStore = defineStore("CalibrationStore", () => {
                 color: color,
                 x0: coefficients.x0,
                 x1: coefficients.x1,
-                x2: coefficients.x2,
-                x3: coefficients.x3
+                x2: coefficients.x2
             });
             if (response) {
                 calibrationCoefficients.value = coefficients;
@@ -164,16 +159,14 @@ export const useCalibrationStore = defineStore("CalibrationStore", () => {
             const remote_api = mande("/api/settings/json/", genCSRFOptions());
             const response = await remote_api.get();
             if (response) {
-                const colorNames = ['Red', 'Green', 'Black', 'Purple', 'Orange', 'Blue', 'Yellow', 'Pink'];
-                const colorName = colorNames[color];
+                const colorName = TILT_COLORS[color];
                 
                 if (response[colorName]) {
                     const colorData = response[colorName];
                     calibrationCoefficients.value = {
-                        x0: colorData.x0 || 0,
-                        x1: colorData.x1 || 1,
-                        x2: colorData.x2 || 0,
-                        x3: colorData.x3 || 0
+                        x0: colorData.x0 ?? 0,
+                        x1: colorData.x1 ?? 1,
+                        x2: colorData.x2 ?? 0
                     };
                     return calibrationCoefficients.value;
                 }
@@ -182,8 +175,7 @@ export const useCalibrationStore = defineStore("CalibrationStore", () => {
             calibrationCoefficients.value = {
                 x0: 0,
                 x1: 1,
-                x2: 0,
-                x3: 0
+                x2: 0
             };
             return calibrationCoefficients.value;
         } catch (error) {
@@ -191,10 +183,48 @@ export const useCalibrationStore = defineStore("CalibrationStore", () => {
             calibrationCoefficients.value = {
                 x0: 0,
                 x1: 1,
-                x2: 0,
-                x3: 0
+                x2: 0
             };
             return calibrationCoefficients.value;
+        }
+    }
+
+    // Reads the equation and points for every color, keyed by color name. Throws if anything cannot be read, so
+    // that an incomplete result is never mistaken for the device's full calibration.
+    async function getAllCalibrations() {
+        const settings = await mande("/api/settings/json/", genCSRFOptions()).get();
+        const calibrations = {};
+
+        // One at a time, as the device only has a few sockets
+        for (const [color, name] of TILT_COLORS.entries()) {
+            const response = await fetch(`/conf/${color}-cal.json`, { cache: 'no-store' });
+            // A color without points has no file
+            if (!response.ok && response.status !== 404) {
+                throw new Error(`Unable to read calibration points for ${name}`);
+            }
+
+            const { x0, x1, x2 } = settings[name];
+            calibrations[name] = {
+                coefficients: { x0, x1, x2 },
+                points: response.ok ? await response.json() : []
+            };
+        }
+
+        return calibrations;
+    }
+
+    // Replaces the equation and all points for one color
+    async function replaceCalibration(colorName, { coefficients, points }) {
+        try {
+            const remote_api = mande("/api/calibration/", genCSRFOptions());
+            await remote_api.put({
+                color: TILT_COLORS.indexOf(colorName),
+                coefficients,
+                points
+            });
+            return true;
+        } catch {
+            return false;
         }
     }
 
@@ -203,8 +233,7 @@ export const useCalibrationStore = defineStore("CalibrationStore", () => {
         calibrationCoefficients.value = {
             x0: 0,
             x1: 1,
-            x2: 0,
-            x3: 0
+            x2: 0
         };
         calibrationError.value = false;
         loaded.value = false;
@@ -214,14 +243,12 @@ export const useCalibrationStore = defineStore("CalibrationStore", () => {
         const defaultCoefficients = {
             x0: 0,
             x1: 1,
-            x2: 0,
-            x3: 0
+            x2: 0
         };
         return await saveCalibrationCoefficients(color, defaultCoefficients);
     }
 
     function imputeDegreeFromCoefficients(coefficients) {
-        if (coefficients.x3 !== 0) return 3;
         if (coefficients.x2 !== 0) return 2;
         if (coefficients.x1 !== 1) return 1;
         return 0;
@@ -264,8 +291,7 @@ export const useCalibrationStore = defineStore("CalibrationStore", () => {
                 calibrationCoefficients.value = {
                     x0: 0,
                     x1: 1,
-                    x2: 0,
-                    x3: 0
+                    x2: 0
                 };
                 return true;
             }
@@ -302,6 +328,8 @@ export const useCalibrationStore = defineStore("CalibrationStore", () => {
         calculateCalibrationCoefficients,
         saveCalibrationCoefficients,
         getCalibrationCoefficients,
+        getAllCalibrations,
+        replaceCalibration,
         clearStore,
         clearCalibrationCoefficients,
         imputeDegreeFromCoefficients,
