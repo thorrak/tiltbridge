@@ -290,9 +290,11 @@ bool dataSendHandler::send_to_bf_and_bf(const uint8_t which_bf)
 
         Log.verbose("Tilt loaded with color name: %s\r\n", tilt_color_names[th.m_color]);
         j["name"] = tilt_color_names[th.m_color];
-        th.converted_temp(temp, sizeof(temp), true); // Always in Fahrenheit
+        // Brewfather and Brewer's Friend both accept either unit, as long as
+        // temp_unit matches. User Target receives the same payload.
+        th.converted_temp(temp, sizeof(temp), false); // Use configured unit
         j["temp"] = temp;
-        j["temp_unit"] = "F";
+        j["temp_unit"] = th.is_celsius() ? "C" : "F";
         th.cal_smooth_gravity_str(gravity, sizeof(gravity));
         j["gravity"] = gravity;
         j["gravity_unit"] = "G";
@@ -339,7 +341,11 @@ bool dataSendHandler::send_to_grainfather()
             char temp[6];
             JsonDocument j;
             Log.verbose("Tilt loaded with color name: %s\r\n", tilt_color_names[th.m_color]);
-            th.converted_temp(temp, sizeof(temp), true); // Always in Fahrenheit
+            // Always in Fahrenheit, regardless of the configured unit. This is
+            // Grainfather's native Tilt endpoint, which expects Fahrenheit (unlike
+            // its "Custom" device endpoint). Users who prefer Celsius can select it
+            // in their Grainfather account, which converts for display.
+            th.converted_temp(temp, sizeof(temp), true);
             j["Temp"] = temp;
             j["Unit"] = "F";
             th.cal_smooth_gravity_str(gravity, sizeof(gravity));
@@ -399,7 +405,11 @@ bool dataSendHandler::send_to_taplistio()
         char temp[6];
 
         j["Color"] = tilt_color_names[th.m_color];
-        th.converted_temp(temp, sizeof(temp), true);  // Always in Fahrenheit
+        // Always in Fahrenheit, regardless of the configured unit. Taplist.io accepts
+        // temperature_unit but ignores it: live testing (2026-12-25) showed 20.0 sent
+        // with "C" being recorded as 20 F. Taplist.io converts to the unit selected
+        // in its Location Settings for display.
+        th.converted_temp(temp, sizeof(temp), true);
         j["Temp"] = temp;
         th.cal_smooth_gravity_str(gravity, sizeof(gravity));
         j["SG"] = gravity;
@@ -464,7 +474,11 @@ bool dataSendHandler::send_to_brewstatus()
                 char gravity[10];
                 char temp[6];
                 th.cal_smooth_gravity_str(gravity, sizeof(gravity));
-                th.converted_temp(temp, sizeof(temp), true); // Always in Fahrenheit since we don't send units
+                // Always in Fahrenheit, regardless of the configured unit. BrewStat.us
+                // uses the Tilt Cloud logging format, which specifies Fahrenheit and has
+                // no field for the unit. BrewStat.us converts to the user's preferred
+                // unit for display.
+                th.converted_temp(temp, sizeof(temp), true);
                 snprintf(payload, payload_size, "SG=%s&Temp=%s&Color=%s&Timepoint=%.11f&Beer=Undefined&Comment=",
                         gravity, temp, tilt_color_names[th.m_color], ((double)std::time(0) + (config.TZoffset * 3600.0)) / 86400.0 + 25569.0);
 
@@ -519,7 +533,11 @@ bool dataSendHandler::send_to_google()
                     if (numSent == 0)
                         Log.notice("Beginning GSheets check-in.\r\n");
                     payload["Beer"] = config.gsheets_config[th.m_color].name;
-                    th.converted_temp(temp, sizeof(temp), true); // Always in Fahrenheit
+                    // Always in Fahrenheit, regardless of the configured unit. The sheet
+                    // template assumes Fahrenheit input, and converts to Celsius itself
+                    // when that is selected on its Report tab. Sending Celsius would
+                    // result in it being converted twice.
+                    th.converted_temp(temp, sizeof(temp), true);
                     payload["Temp"] = temp;
                     th.cal_smooth_gravity_str(gravity, sizeof(gravity));
                     payload["SG"] = gravity;

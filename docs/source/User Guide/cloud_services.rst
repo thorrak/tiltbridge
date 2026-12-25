@@ -136,6 +136,9 @@ each of the detected Tilts which can then be subsequently attached to your brew 
 placed by Brewer's Friend, data is first sent about 1 minute after startup, and subsequently no more than once every
 15 minutes.
 
+Temperatures are sent in the unit selected in the TiltBridge settings, along with a ``temp_unit`` of ``C`` or ``F``.
+Brewers Friend converts them to the unit selected in your account.
+
 .. note:: Due to ESP32 hardware limitations, all connections to Brewers Friend are done over HTTP
 
 
@@ -270,6 +273,9 @@ Setting up TiltBridge for Brewfather
 
 With a premium `Brewfather`_ account, you can store temperature and gravity readings from your Tilt Hydrometer as
 part of your brew logs.
+
+Temperatures are sent in the unit selected in the TiltBridge settings, along with a ``temp_unit`` of ``C`` or ``F``.
+Brewfather converts them to the unit selected in your account.
 
 Configuring your TiltBridge for Brewfather
 ******************************************

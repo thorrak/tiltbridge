@@ -20,6 +20,8 @@ v2.0.0 - Unreleased - New UI & Fermentrack 2 Support
 - Change MQTT Payload (renames `timeStamp` to `uptime_seconds`, and updates HAST autodiscovery messages)
 - Add (and display) error tracking for send target HTTP requests
 - Add optional support for combining Tilt devices by color
+- Send temperatures to Brewfather, Brewer's Friend, and User Target in the configured temperature unit (previously always
+  Fahrenheit). User Target receivers must check ``temp_unit`` rather than assuming Fahrenheit.
 
 
 v1.2.4 - Aug 28, 2024 - Disable Parse Cloud
