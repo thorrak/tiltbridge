@@ -87,6 +87,8 @@
         </form>
 
       </div>
+
+      <CalibrationBackup />
     </div>
   </div>
 
@@ -102,6 +104,7 @@ import TextField from "@/components/config/form_elements/TextField.vue";
 import SelectField from "@/components/config/form_elements/SelectField.vue";
 import CheckboxField from "@/components/config/form_elements/CheckboxField.vue";
 import UpdateSuccessfulModal from "@/components/config/UpdateSuccessfulModal.vue";
+import CalibrationBackup from "@/components/config/TiltBridge/CalibrationBackup.vue";
 import { ref } from "vue";
 import { i18n } from "@/main.js";
 

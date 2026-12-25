@@ -383,7 +383,6 @@
     "degree_constant_offset": "Constant Offset",
     "degree_1st_polynomial": "1st Degree Polynomial",
     "degree_2nd_polynomial": "2nd Degree Polynomial",
-    "degree_3rd_polynomial": "3rd Degree Polynomial",
     "function_no_points": "No calibration points",
     "function_calculation_error": "Calculation error",
     "function_no_calibration": "No calibration applied",
@@ -393,6 +392,28 @@
     "chart_current_calibration": "Current Calibration",
     "chart_new_calibration": "New Calibration",
     "chart_placeholder_message": "Chart will be displayed as calibration points are added",
+    "backup": {
+      "header": "Tilt Calibration Backup",
+      "description": "Save the calibration equations and points for all Tilts to a file, or load them from a file exported by this or another TiltBridge.",
+      "export": "Export Calibration",
+      "choose_file": "Import Calibration",
+      "review_header": "Choose which Tilts to import",
+      "review_description": "Importing replaces the equation and all calibration points for each selected Tilt.",
+      "tilt": "Tilt",
+      "on_device": "On This Device",
+      "in_file": "In File",
+      "not_calibrated": "Not calibrated",
+      "no_equation": "No equation",
+      "point_count": "No points | 1 point | {count} points",
+      "import_selected": "Import Selected",
+      "import_success": "Calibration imported for: {colors}",
+      "errors": {
+        "read_device": "Unable to read the calibration from the TiltBridge. Please try again.",
+        "invalid": "This is not a valid TiltBridge calibration file.",
+        "unsupported_version": "This file was exported by a newer version of TiltBridge. Update this device, then try again.",
+        "import_failed": "The import failed for: {colors}. Check the calibration for each of these Tilts, then try again."
+      }
+    },
     "manual_coefficient_modal": {
       "title": "Manual Coefficient Entry",
       "description": "Enter calibration coefficients directly. The formula will be applied as: x0 + x1×(raw gravity) + x2×(raw gravity)²",

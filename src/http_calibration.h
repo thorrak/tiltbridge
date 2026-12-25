@@ -6,6 +6,7 @@
 // Function prototypes
 bool processCalibrationDataPoint(const JsonDocument& json, bool triggerUpstreamUpdate);
 bool processCalibrationCoefficients(const JsonDocument& json, bool triggerUpstreamUpdate);
+bool processCalibrationReplace(const JsonDocument& json, bool triggerUpstreamUpdate);
 bool processCalibrationDataDelete(const JsonDocument& json, bool triggerUpstreamUpdate);
 bool getCalibrationPoints(uint8_t color, JsonDocument& doc);
 bool clearCalibrationPoints(uint8_t color);

@@ -88,10 +88,11 @@ static bool write_json_to_file(const char* filename, JsonDocument& doc) {
     }
 
     size_t written = fwrite(buffer, 1, json_size, file);
-    fclose(file);
+    // LittleFS can defer writes until close, so a full filesystem may only show up here
+    bool closed = (fclose(file) == 0);
     free(buffer);
 
-    return written == json_size;
+    return closed && written == json_size;
 }
 
 /**
@@ -208,12 +209,6 @@ bool processCalibrationCoefficients(const JsonDocument& json, bool triggerUpstre
         Log.notice("Updated x2 for color %d: %.6f\r\n", color, config.tilt_calibration[color].x2);
     }
 
-    if (json["x3"].is<double>()) {
-        config.tilt_calibration[color].x3 = json["x3"].as<double>();
-        updated = true;
-        Log.notice("Updated x3 for color %d: %.6f\r\n", color, config.tilt_calibration[color].x3);
-    }
-
     if (updated) {
         // Save configuration
         if (!config.save()) {
@@ -224,6 +219,76 @@ bool processCalibrationCoefficients(const JsonDocument& json, bool triggerUpstre
         Log.notice("Calibration coefficients saved for color %d\r\n", color);
     }
 
+    return true;
+}
+
+static bool is_finite_number(JsonVariantConst value) {
+    return value.is<double>() && std::isfinite(value.as<double>());
+}
+
+// Function to replace a color's equation and points together, via PUT. Nothing is changed unless the whole
+// request is valid, and the existing calibration is kept if the new one cannot be saved.
+bool processCalibrationReplace(const JsonDocument& json, bool triggerUpstreamUpdate) {
+    if (!json["color"].is<uint8_t>() || json["color"].as<uint8_t>() >= TILT_COLORS) {
+        Log.error("Error: Missing or invalid color for calibration replacement.\r\n");
+        return false;
+    }
+    const uint8_t color = json["color"].as<uint8_t>();
+
+    JsonVariantConst coefficients = json["coefficients"];
+    if (!is_finite_number(coefficients["x0"]) || !is_finite_number(coefficients["x1"]) ||
+        !is_finite_number(coefficients["x2"])) {
+        Log.error("Error: Missing or invalid coefficients for calibration replacement.\r\n");
+        return false;
+    }
+
+    if (!json["points"].is<JsonArrayConst>()) {
+        Log.error("Error: Missing points for calibration replacement.\r\n");
+        return false;
+    }
+
+    JsonDocument calDoc;
+    JsonArray dataPoints = calDoc.to<JsonArray>();
+    for (JsonVariantConst point : json["points"].as<JsonArrayConst>()) {
+        if (point.size() != 2 || !is_finite_number(point[0]) || !is_finite_number(point[1])) {
+            Log.error("Error: Invalid point for calibration replacement.\r\n");
+            return false;
+        }
+        JsonArray newPoint = dataPoints.add<JsonArray>();
+        newPoint.add(point[0].as<double>());
+        newPoint.add(point[1].as<double>());
+    }
+
+    char filename[64];
+    char tempFilename[64];
+    snprintf(filename, sizeof(filename), "%s/%d-cal.json", CONFIG_DIR, color);
+    snprintf(tempFilename, sizeof(tempFilename), "%s/%d-cal.tmp", CONFIG_DIR, color);
+
+    // Stage the points in a temporary file, so the existing ones survive until everything else has succeeded.
+    // This also rejects a list that is too large to be read back.
+    if (!write_json_to_file(tempFilename, calDoc)) {
+        Log.error("Error: Failed to write calibration file.\r\n");
+        remove(tempFilename);
+        return false;
+    }
+
+    const TiltCalData previous = config.tilt_calibration[color];
+    config.tilt_calibration[color].x0 = coefficients["x0"].as<double>();
+    config.tilt_calibration[color].x1 = coefficients["x1"].as<double>();
+    config.tilt_calibration[color].x2 = coefficients["x2"].as<double>();
+
+    // Renaming replaces the existing points in one step
+    if (!config.save() || rename(tempFilename, filename) != 0) {
+        Log.error("Error: Unable to save replacement calibration.\r\n");
+        remove(tempFilename);
+        config.tilt_calibration[color] = previous;
+        if (!config.save()) {
+            Log.error("Error: Unable to restore previous calibration coefficients.\r\n");
+        }
+        return false;
+    }
+
+    Log.notice("Calibration replaced for color %d (%d points)\r\n", color, (int)dataPoints.size());
     return true;
 }
 

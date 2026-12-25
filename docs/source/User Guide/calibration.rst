@@ -59,6 +59,23 @@ the TiltBridge. Saving a new equation leaves your calibration points available f
 Resetting WiFi also preserves both the points and the equation. A factory reset removes both for all colors.
 
 
+Backing Up and Copying Calibrations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+You can save the calibration equations and points for all eight colors to a file, then load that file on the same
+TiltBridge or a different one. Other settings are not included in the file.
+
+To save a file, click "Configure" from the left bar in the TiltBridge web portal and then click "Export Calibration".
+
+To load a file, click "Import Calibration" on the same page and choose the file. TiltBridge shows the calibration
+currently on the device next to the one in the file for each color. Select the colors you want to import and click
+"Import Selected". This replaces the equation and all calibration points for those colors, and leaves the others as
+they are. Colors that have no calibration in the file are not selected by default. Selecting one clears that color's
+calibration on the device.
+
+If you use Fermentrack 2, a later calibration sync from Fermentrack can overwrite an imported calibration.
+
+
 Gravity Smoothing
 -----------------
 

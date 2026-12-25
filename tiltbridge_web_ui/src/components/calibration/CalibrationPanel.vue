@@ -240,8 +240,7 @@ let intervalObject = null;
 const originalCoeffs = ref({
   x0: 0,
   x1: 1,
-  x2: 0,
-  x3: 0
+  x2: 0
 });
 
 const colorName = computed(() => {
@@ -320,7 +319,7 @@ const origCalibratedGravity = computed(() => {
 
 const hasCurrentCalibration = computed(() => {
   const coeffs = originalCoeffs.value;
-  return coeffs.x1 !== 1 || coeffs.x0 !== 0 || coeffs.x2 !== 0 || coeffs.x3 !== 0;
+  return coeffs.x1 !== 1 || coeffs.x0 !== 0 || coeffs.x2 !== 0;
 });
 
 const canSaveOrClear = computed(() => {
@@ -386,10 +385,10 @@ const combinedChartData = computed(() => {
   
   // Add current (original) calibration equation line
   const origCoeffs = originalCoeffs.value;
-  if (origCoeffs.x1 !== 1 || origCoeffs.x0 !== 0 || origCoeffs.x2 !== 0 || origCoeffs.x3 !== 0) {
+  if (origCoeffs.x1 !== 1 || origCoeffs.x0 !== 0 || origCoeffs.x2 !== 0) {
     const points = [];
     for (let x = 1.000; x <= 1.125; x += 0.005) {
-      const y = origCoeffs.x0 + origCoeffs.x1 * x + origCoeffs.x2 * x * x + origCoeffs.x3 * x * x * x;
+      const y = origCoeffs.x0 + origCoeffs.x1 * x + origCoeffs.x2 * x * x;
       points.push({ x: parseFloat(x.toFixed(4)), y: parseFloat(y.toFixed(4)) });
     }
     
@@ -415,7 +414,7 @@ const combinedChartData = computed(() => {
     if (newCoeffs) {
       const points = [];
       for (let x = 1.000; x <= 1.125; x += 0.005) {
-        const y = newCoeffs.x0 + newCoeffs.x1 * x + newCoeffs.x2 * x * x + newCoeffs.x3 * x * x * x;
+        const y = newCoeffs.x0 + newCoeffs.x1 * x + newCoeffs.x2 * x * x;
         points.push({ x: parseFloat(x.toFixed(4)), y: parseFloat(y.toFixed(4)) });
       }
       
@@ -470,8 +469,9 @@ function openManualCoefficientModal() {
 }
 
 function getModalCoefficients() {
+  // Without points to fit, start from the saved equation so that saving without changes keeps it
   if (calibrationStore.calibrationPoints.length === 0) {
-    return { x0: 0, x1: 1, x2: 0 };
+    return { ...originalCoeffs.value };
   }
   
   const tempCoeffs = calibrationStore.calculateCalibrationCoefficients(
@@ -504,14 +504,13 @@ function getDegreeDisplayText(degree) {
   if (degree === 0) return $t('calibration.degree_constant_offset');
   if (degree === 1) return $t('calibration.degree_1st_polynomial');
   if (degree === 2) return $t('calibration.degree_2nd_polynomial');
-  if (degree === 3) return $t('calibration.degree_3rd_polynomial');
   return `${degree}th Degree Polynomial`;
 }
 
 function getOrigCalibratedGravity(rawGravity) {
   const x = parseFloat(rawGravity);
   const coeffs = originalCoeffs.value;
-  const result = coeffs.x0 + coeffs.x1 * x + coeffs.x2 * x * x + coeffs.x3 * x * x * x;
+  const result = coeffs.x0 + coeffs.x1 * x + coeffs.x2 * x * x;
   return result.toFixed(3);
 }
 
@@ -526,7 +525,7 @@ function getNewCalibratedGravity(rawGravity) {
   if (!tempCoeffs) return '--';
   
   const x = parseFloat(rawGravity);
-  const result = tempCoeffs.x0 + tempCoeffs.x1 * x + tempCoeffs.x2 * x * x + tempCoeffs.x3 * x * x * x;
+  const result = tempCoeffs.x0 + tempCoeffs.x1 * x + tempCoeffs.x2 * x * x;
   return result.toFixed(3);
 }
 
@@ -553,7 +552,7 @@ async function onPointSaved() {
 async function saveCalibration() {
   if (calibrationStore.calibrationPoints.length === 0 && hasCurrentCalibration.value) {
     // Clear calibration by setting coefficients to default (no calibration)
-    const defaultCoeffs = { x0: 0, x1: 1, x2: 0, x3: 0 };
+    const defaultCoeffs = { x0: 0, x1: 1, x2: 0 };
     await calibrationStore.saveCalibrationCoefficients(colorNumber.value, defaultCoeffs).then(() => {
       calibrationStore.getCalibrationCoefficients(colorNumber.value).then((coeffs) => {
         originalCoeffs.value = { ...coeffs };

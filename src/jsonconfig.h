@@ -14,7 +14,6 @@ struct TiltCalData {
     double x0 = 0.0;
     double x1 = 1.0;
     double x2 = 0.0;
-    double x3 = 0.0;
 };
 
 struct GsheetsConfig {

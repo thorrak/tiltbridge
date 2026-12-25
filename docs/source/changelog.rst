@@ -10,6 +10,8 @@ v2.0.0 - Unreleased - New UI & Fermentrack 2 Support
 - ESP32-S3 Support
 - New Internationalization Support - Initially supporting English, Spanish, Portuguese, German, and Dutch
 - Completely rebuilt calibration workflow
+- Add export and import of Tilt calibrations, for backup or for copying between devices
+- Remove support for cubic (3rd degree) calibration equations
 - Converted from Arduino framework to ESP-IDF Framework
 - Add support for InfluxDB 2.x as a data target
 - Rebuilt WiFi provisioning workflow & reconnection logic

@@ -108,8 +108,8 @@ bool ConfigFile::saveFile(const char * filename) {
         fclose(file);
         return false;
     }
-    fclose(file);
-    return true;
+    // LittleFS can defer writes until close, so a full filesystem may only show up here
+    return fclose(file) == 0;
 }
 
 bool ConfigFile::deserializeConfig(const char *src) {
@@ -266,7 +266,6 @@ JsonDocument Config::to_json() {
         obj[tilt_color_names[x]]["x0"] = tilt_calibration[x].x0;
         obj[tilt_color_names[x]]["x1"] = tilt_calibration[x].x1;
         obj[tilt_color_names[x]]["x2"] = tilt_calibration[x].x2;
-        obj[tilt_color_names[x]]["x3"] = tilt_calibration[x].x3;
 
         obj[tilt_color_names[x]]["name"] = gsheets_config[x].name;
         obj[tilt_color_names[x]]["link"] = gsheets_config[x].link;
@@ -369,19 +368,15 @@ void Config::load_from_json(JsonDocument obj) {
     for(int x=0;x<TILT_COLORS;x++) {
         // Calibration points
         if (!obj[tilt_color_names[x]]["x0"].isNull()) {
-            tilt_calibration[x].x0 = float(obj[tilt_color_names[x]]["x0"]);
+            tilt_calibration[x].x0 = obj[tilt_color_names[x]]["x0"].as<double>();
         }
 
         if (!obj[tilt_color_names[x]]["x1"].isNull()) {
-            tilt_calibration[x].x1 = float(obj[tilt_color_names[x]]["x1"]);
+            tilt_calibration[x].x1 = obj[tilt_color_names[x]]["x1"].as<double>();
         }
 
         if (!obj[tilt_color_names[x]]["x2"].isNull()) {
-            tilt_calibration[x].x2 = float(obj[tilt_color_names[x]]["x2"]);
-        }
-
-        if (!obj[tilt_color_names[x]]["x3"].isNull()) {
-            tilt_calibration[x].x3 = float(obj[tilt_color_names[x]]["x3"]);
+            tilt_calibration[x].x2 = obj[tilt_color_names[x]]["x2"].as<double>();
         }
 
         // GSheet Info
