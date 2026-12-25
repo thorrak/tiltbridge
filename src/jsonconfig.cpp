@@ -11,6 +11,7 @@
 #include "serialhandler.h"
 
 #include "jsonconfig.h"
+#include "calibration_json.h"
 #include "JsonKeys.h"
 #include "bridge_lcd.h"  // for HAVE_LCD and HAVE_STATUS_LED  (note - HAVE_STATUS_LED is not used anywhere)
 #include "targets/fermentrack_2.h"  // For fermentrackRegistrationError
@@ -117,15 +118,14 @@ bool ConfigFile::deserializeConfig(const char *src) {
     JsonDocument doc;
 
     // Parse the JSON object from the buffer
-    DeserializationError err = deserializeJson(doc, src);
+    DeserializationError err = CalibrationJson::parse(doc, src);
 
     if (err) {
-        load_from_json(doc);
-        return true;
-    } else {
-        load_from_json(doc);
-        return true;
+        Log.error("Failed to parse configuration.\r\n");
+        return false;
     }
+    load_from_json(doc);
+    return true;
 }
 
 bool ConfigFile::serializeConfig(FILE *dst) {
@@ -263,14 +263,15 @@ JsonDocument Config::to_json() {
     obj[CalibrationKeys::tempCorrect] = tempCorrect;
 
     for(int x=0;x<TILT_COLORS;x++) {
-        obj[tilt_color_names[x]]["x0"] = tilt_calibration[x].x0;
-        obj[tilt_color_names[x]]["x1"] = tilt_calibration[x].x1;
-        obj[tilt_color_names[x]]["x2"] = tilt_calibration[x].x2;
+        JsonObject color = obj[tilt_color_names[x]].to<JsonObject>();
+        CalibrationJson::writeCoefficient(color, "x0", tilt_calibration[x].x0);
+        CalibrationJson::writeCoefficient(color, "x1", tilt_calibration[x].x1);
+        CalibrationJson::writeCoefficient(color, "x2", tilt_calibration[x].x2);
 
-        obj[tilt_color_names[x]]["name"] = gsheets_config[x].name;
-        obj[tilt_color_names[x]]["link"] = gsheets_config[x].link;
+        color["name"] = gsheets_config[x].name;
+        color["link"] = gsheets_config[x].link;
 
-        obj[tilt_color_names[x]]["grainfatherURL"] = grainfatherURL[x].link;
+        color["grainfatherURL"] = grainfatherURL[x].link;
     }
 
     // Legacy Fermentrack Settings

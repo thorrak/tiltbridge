@@ -11,7 +11,7 @@
 
 static const char *TAG = "idf_json";
 
-esp_err_t idf_json_parse_body(httpd_req_t *req, JsonDocument &doc) {
+esp_err_t idf_json_parse_body(httpd_req_t *req, JsonDocument &doc, JsonBodyParser parser) {
     // Check content length
     size_t content_len = req->content_len;
     if (content_len == 0) {
@@ -55,7 +55,7 @@ esp_err_t idf_json_parse_body(httpd_req_t *req, JsonDocument &doc) {
     ESP_LOGD(TAG, "Received JSON body: %s", body);
 
     // Parse JSON
-    DeserializationError error = deserializeJson(doc, body);
+    DeserializationError error = parser ? parser(doc, body) : deserializeJson(doc, body);
     free(body);
 
     if (error) {

@@ -15,6 +15,8 @@
 // Maximum JSON body size we'll accept
 #define JSON_MAX_BODY_SIZE 4096
 
+using JsonBodyParser = DeserializationError (*)(JsonDocument &, const char *);
+
 /**
  * @brief Parse JSON body from HTTP request into ArduinoJson document
  *
@@ -23,9 +25,10 @@
  *
  * @param req HTTP request handle
  * @param doc JsonDocument to populate with parsed data
+ * @param parser Optional parser for endpoints needing special numeric handling
  * @return ESP_OK on success, ESP_FAIL on error (response already sent)
  */
-esp_err_t idf_json_parse_body(httpd_req_t *req, JsonDocument &doc);
+esp_err_t idf_json_parse_body(httpd_req_t *req, JsonDocument &doc, JsonBodyParser parser = nullptr);
 
 /**
  * @brief Send ArduinoJson document as HTTP response

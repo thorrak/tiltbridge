@@ -25,6 +25,7 @@
 #include "idf_json_utils.h"
 #include "idf_static_files.h"
 #include "http_calibration.h"
+#include "calibration_json.h"
 #include "targets/fermentrack_2.h"
 
 static const char *TAG = "http_server";
@@ -648,7 +649,8 @@ static esp_err_t json_get_wrapper(httpd_req_t *req, json_get_handler_t handler) 
 static esp_err_t json_put_wrapper(httpd_req_t *req, json_put_handler_t handler) {
     JsonDocument doc;
 
-    if (idf_json_parse_body(req, doc) != ESP_OK) {
+    const bool equation = handler == processCalibrationCoefficients || handler == processCalibrationReplace;
+    if (idf_json_parse_body(req, doc, equation ? CalibrationJson::parse : nullptr) != ESP_OK) {
         return ESP_OK;  // Error response already sent
     }
 
