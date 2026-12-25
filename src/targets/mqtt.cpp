@@ -185,6 +185,7 @@ bool dataSendHandler::send_to_mqtt() {
 
 void dataSendHandler::enrich_announcement(const char* topic, const char* tilt_color, JsonDocument& payload) {
     payload["stat_t"] = topic;
+    payload["stat_cla"] = "measurement";  // Required for Home Assistant long-term statistics
     char deviceName[20];
     snprintf(deviceName, sizeof(deviceName), "Tilt %s", tilt_color);
     payload["dev"]["name"] = deviceName;
@@ -337,7 +338,7 @@ void dataSendHandler::prepare_general_payload(tiltHydrometer *th, const char* ti
 
 
 bool dataSendHandler::publish_to_mqtt(const char* topic, JsonDocument& payload, bool retain) {
-    char payload_string[512];
+    char payload_string[768];  // Discovery payloads can exceed 512 bytes with long topic/mDNS names
     serializeJson(payload, payload_string);
 
     if (!mqtt_connected || mqtt_client == nullptr) {
