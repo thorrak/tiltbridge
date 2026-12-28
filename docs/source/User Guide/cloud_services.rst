@@ -375,3 +375,10 @@ TiltBridge is designed to allow for data to be pushed to Home Assistant via MQTT
 If TiltBridge sees more than one Tilt of the same color, it adds each Tilt's MAC address to its topic and Home Assistant
 device (for example `tiltbridge/tilt_Green_a1b2c3d4e5f6`) so that their readings stay separate. If the extra devices are
 Tilt repeaters rather than separate Tilts, enable "Combine Tilts of the same color" in the TiltBridge settings instead.
+
+TiltBridge also appears in Home Assistant as a device of its own, with a sensor showing whether it is connected. A Tilt's
+sensors become unavailable when TiltBridge disconnects, or when no new readings arrive for three times the push interval
+(and at least five minutes).
+
+If you have more than one TiltBridge, give each a different mDNS ID. If more than one of them can see the same Tilt, or
+Tilts of the same color, give each a different MQTT topic as well.

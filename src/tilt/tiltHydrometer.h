@@ -18,6 +18,7 @@
 #define TILT_COLOR_PINK   7
 
 #define TILT_COLORS 8
+#define TILT_ID_SIZE 24  // Fits the output of tiltHydrometer::id_str()
 #define TILT_NONE 255 // Alternative to a tilt color
 
 
@@ -46,6 +47,9 @@ public:
     void latest_gravity_str(char* output, size_t output_size);
     void cal_smooth_gravity_display_str(char* output, size_t output_size);
 
+    // Identifies this Tilt for as long as it keeps its MAC address: "Green_a1b2c3d4e5f6".
+    // The color is needed because combined Tilts all report the TiltBridge's own MAC.
+    void id_str(char* output, size_t output_size) const;
     JsonDocument to_json(bool legacy_keys);
     void converted_temp(char* output, size_t output_size, bool fahrenheit_only);
     void get_weeks_battery(char* output, size_t output_size);

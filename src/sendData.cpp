@@ -296,9 +296,8 @@ bool dataSendHandler::send_to_bf_and_bf(const uint8_t which_bf)
 
     // Loop through each of the tilt colors cached by tilt_scanner, sending
     // data for each of the active tilts
-    tilt_scanner.drop_expired_tilts();
     bool attempted = false;
-    for(tiltHydrometer & th : tilt_scanner.m_tilt_devices) {
+    for(tiltHydrometer & th : tilt_scanner.active_tilts()) {
         char gravity[10];
         char temp[6];
 
@@ -341,9 +340,8 @@ bool dataSendHandler::send_to_grainfather()
 
         // Loop through each of the tilt colors cached by tilt_scanner, sending
         // data for each of the active tilts
-        tilt_scanner.drop_expired_tilts();
         bool attempted = false;
-        for(tiltHydrometer & th : tilt_scanner.m_tilt_devices) {
+        for(tiltHydrometer & th : tilt_scanner.active_tilts()) {
             // If there's no Grainfather URL for this color, just continue
             if (strlen(config.grainfatherURL[th.m_color].link) == 0)
                 continue;
@@ -406,11 +404,10 @@ bool dataSendHandler::send_to_taplistio()
     send_lock = true;
 
 
-    tilt_scanner.drop_expired_tilts();
     SendError error = SEND_OK;
     bool attempted = false;
 
-    for(tiltHydrometer & th : tilt_scanner.m_tilt_devices) {
+    for(tiltHydrometer & th : tilt_scanner.active_tilts()) {
         JsonDocument j;
         char payload_string[192];
         char gravity[10];
@@ -480,10 +477,9 @@ bool dataSendHandler::send_to_brewstatus()
             // BrewStatus wants local time, so we allow the user to specify a time offset.
 
             // Loop through each of the tilt colors cached by tilt_scanner, sending data for each of the active tilts
-            tilt_scanner.drop_expired_tilts();
             SendError error = SEND_OK;
             bool attempted = false;
-            for(tiltHydrometer & th : tilt_scanner.m_tilt_devices) {
+            for(tiltHydrometer & th : tilt_scanner.active_tilts()) {
                 char gravity[10];
                 char temp[6];
                 th.cal_smooth_gravity_str(gravity, sizeof(gravity));
@@ -532,11 +528,10 @@ bool dataSendHandler::send_to_google()
             Log.verbose("Checking for any pending Google Sheets pushes.\r\n");
             printMem();
 
-            tilt_scanner.drop_expired_tilts();
             SendError error = SEND_OK;
             bool attempted = false;
 
-            for(tiltHydrometer & th : tilt_scanner.m_tilt_devices) {
+            for(tiltHydrometer & th : tilt_scanner.active_tilts()) {
                 // Check if there is a google sheet name associated with the specific Tilt
                 if (strlen(config.gsheets_config[th.m_color].name) > 0) {
                     char gravity[10];
@@ -648,8 +643,7 @@ bool dataSendHandler::send_to_influxdb()
             HeapBuffer lineData = heap_buffer(INFLUXDB_DATA_SIZE);
             size_t lineDataLen = 0;
 
-            tilt_scanner.drop_expired_tilts();
-            for(tiltHydrometer & th : tilt_scanner.m_tilt_devices) {
+            for(tiltHydrometer & th : tilt_scanner.active_tilts()) {
                 char gravity[10];
                 char temp[6];
                 char battery_str[4];
