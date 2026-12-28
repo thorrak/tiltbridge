@@ -357,6 +357,25 @@ TiltBridge has built-in support for `Taplist.io`_. To use, follow these steps:
 
 
 
+Setting up TiltBridge for Home Assistant (without MQTT)
+-------------------------------------------------------
+
+TiltBridge has a `Home Assistant integration`_ that reads your Tilts directly over your local network. It doesn't need an
+MQTT broker, and nothing has to be configured on the TiltBridge.
+
+#. In HACS, open the menu in the top right, choose "Custom repositories", and add
+   ``https://github.com/thorrak/tiltbridge_home_assistant`` with the type "Integration"
+#. Search for TiltBridge in HACS, download it, and restart Home Assistant
+#. Under Settings > Devices & services, add the TiltBridge that has been discovered. If it isn't listed, choose
+   "Add integration", search for TiltBridge, and enter its address
+
+If you don't use HACS, the integration's page explains how to install it manually.
+
+Use either this or MQTT, not both, or each Tilt will appear in Home Assistant twice.
+
+.. _Home Assistant integration: https://github.com/thorrak/tiltbridge_home_assistant
+
+
 Setting up TiltBridge for Home Assistant/MQTT
 ---------------------------------------------
 

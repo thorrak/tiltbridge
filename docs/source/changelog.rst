@@ -34,6 +34,8 @@ v2.0.0 - Unreleased - New UI & Fermentrack 2 Support
 - Include the mDNS ID in Home Assistant device IDs, so that Tilts of the same color on different TiltBridges are no longer
   merged into one device
 - Add ``guid`` to ``/api/version/`` and the mDNS record, and a stable ``id`` for each Tilt to ``/api/json/``
+- Support the new `Home Assistant integration <https://github.com/thorrak/tiltbridge_home_assistant>`_, which reads from
+  TiltBridge directly, without MQTT
 - Fix a potential crash when a Tilt was added or removed while its readings were being sent or displayed
 - Fix ``last_attempt_at`` in ``/api/errors/`` wrapping every minute
 - Report a send target error if any Tilt fails to send, rather than only the last one
