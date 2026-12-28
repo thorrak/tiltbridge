@@ -2,6 +2,8 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include <esp_timer.h>
+
 #include <thorlog.h>
 #include <ArduinoJson.h>
 
@@ -16,7 +18,6 @@
 #include "wifi_setup.h"
 
 #include "sendData.h"
-#include "uptime.h"
 
 
 dataSendHandler data_sender; // Global data sender
@@ -26,7 +27,7 @@ dataSendHandler::dataSendHandler() {}
 void dataSendHandler::setTargetStatus(SendTargetID target, SendError error) {
     if (target < TARGET_COUNT) {
         targetStatus[target].lastError = error;
-        targetStatus[target].lastAttemptTime = (uint32_t)uptimeSeconds(true);
+        targetStatus[target].lastAttemptTime = (uint32_t)(esp_timer_get_time() / 1000000);
     }
 }
 
@@ -43,6 +44,19 @@ SendError dataSendHandler::httpCodeToSendError(int16_t httpCode) {
             if (httpCode >= 500) return SEND_ERR_SERVER_ERROR;
             return SEND_ERR_OTHER;
     }
+}
+
+// Send one Tilt's reading as part of a cycle that makes a request per Tilt.
+// A failure is stored in cycleError and a success leaves it alone, so one Tilt's
+// success can't hide another's failure.
+static bool sendTiltReading(const char* url, const char* payload, const HttpRequestOptions& options, SendError& cycleError) {
+    // Stays 0 when http_request gives up before sending (WiFi down, mDNS
+    // resolution failure, client init failure). Treat that as a connection failure.
+    int16_t httpCode = 0;
+    if (http_request(url, httpMethod::HTTP_POST, payload, nullptr, 0, options, &httpCode) == sendResult::success)
+        return true;
+    cycleError = httpCode != 0 ? dataSendHandler::httpCodeToSendError(httpCode) : SEND_ERR_CONNECTION_FAILED;
+    return false;
 }
 
 // Timer callback functions for FreeRTOS software timers
@@ -237,7 +251,7 @@ bool dataSendHandler::send_to_bf_and_bf(const uint8_t which_bf)
     bool result = true;
     JsonDocument j;
     char url[128];
-    int16_t httpCode = 0;
+    SendError error = SEND_OK;
 
     SendTargetID targetId = (which_bf == BF_MEANS_BREWFATHER) ? TARGET_BREWFATHER :
                             (which_bf == BF_MEANS_BREWERS_FRIEND) ? TARGET_BREWERS_FRIEND :
@@ -304,15 +318,13 @@ bool dataSendHandler::send_to_bf_and_bf(const uint8_t which_bf)
         serializeJson(j, payload_string);
 
         attempted = true;
-        if (http_request(url, httpMethod::HTTP_POST, payload_string, &httpCode) != sendResult::success)
+        if (!sendTiltReading(url, payload_string, HttpRequestOptions{}, error))
             result = false; // There was an error with the previous send
     }
     // If we tried to send, always update status so a recovered connection clears
-    // any stale error. httpCode can remain 0 when http_request bails early
-    // (WiFi down, mDNS resolution failure, client init failure) — treat that
-    // as a connection failure rather than leaving the previous status cached.
+    // any stale error.
     if (attempted)
-        setTargetStatus(targetId, httpCode != 0 ? httpCodeToSendError(httpCode) : SEND_ERR_CONNECTION_FAILED);
+        setTargetStatus(targetId, error);
     return result;
 }
 
@@ -325,7 +337,7 @@ bool dataSendHandler::send_to_grainfather()
         // Brew Status
         send_grainfather = false;
         send_lock = true;
-        int16_t httpCode = 0;
+        SendError error = SEND_OK;
 
         // Loop through each of the tilt colors cached by tilt_scanner, sending
         // data for each of the active tilts
@@ -355,11 +367,11 @@ bool dataSendHandler::send_to_grainfather()
             serializeJson(j, payload_string);
 
             attempted = true;
-            if (http_request(config.grainfatherURL[th.m_color].link, httpMethod::HTTP_POST, payload_string, &httpCode) != sendResult::success)
+            if (!sendTiltReading(config.grainfatherURL[th.m_color].link, payload_string, HttpRequestOptions{}, error))
                 result = false; // There was an error with the previous send
         }
         if (attempted)
-            setTargetStatus(TARGET_GRAINFATHER, httpCode != 0 ? httpCodeToSendError(httpCode) : SEND_ERR_CONNECTION_FAILED);
+            setTargetStatus(TARGET_GRAINFATHER, error);
         startTimer(grainfatherTimer, GRAINFATHER_DELAY); // Set up subsequent send to Grainfather
         send_lock = false;
     }
@@ -395,7 +407,7 @@ bool dataSendHandler::send_to_taplistio()
 
 
     tilt_scanner.drop_expired_tilts();
-    int16_t httpCode = 0;
+    SendError error = SEND_OK;
     bool attempted = false;
 
     for(tiltHydrometer & th : tilt_scanner.m_tilt_devices) {
@@ -421,11 +433,12 @@ bool dataSendHandler::send_to_taplistio()
         Log.verbose("taplist.io: Sending %s Tilt to %s\r\n", tilt_color_names[th.m_color], config.taplistioURL);
 
         attempted = true;
-        result = (http_request(config.taplistioURL, httpMethod::HTTP_POST, payload_string, &httpCode) == sendResult::success);
+        if (!sendTiltReading(config.taplistioURL, payload_string, HttpRequestOptions{}, error))
+            result = false;
     }
 
     if (attempted)
-        setTargetStatus(TARGET_TAPLISTIO, httpCode != 0 ? httpCodeToSendError(httpCode) : SEND_ERR_CONNECTION_FAILED);
+        setTargetStatus(TARGET_TAPLISTIO, error);
     startTimer(taplistioTimer, config.taplistioPushEvery);
     send_lock = false;
     return result;
@@ -468,7 +481,7 @@ bool dataSendHandler::send_to_brewstatus()
 
             // Loop through each of the tilt colors cached by tilt_scanner, sending data for each of the active tilts
             tilt_scanner.drop_expired_tilts();
-            int16_t httpCode = 0;
+            SendError error = SEND_OK;
             bool attempted = false;
             for(tiltHydrometer & th : tilt_scanner.m_tilt_devices) {
                 char gravity[10];
@@ -485,7 +498,7 @@ bool dataSendHandler::send_to_brewstatus()
                 HttpRequestOptions options;
                 options.contentType = content_x_www_form_urlencoded;
                 attempted = true;
-                if (http_request(config.brewstatusURL, httpMethod::HTTP_POST, payload, nullptr, 0, options, &httpCode) == sendResult::success) {
+                if (sendTiltReading(config.brewstatusURL, payload, options, error)) {
                     Log.notice("Completed send to Brew Status.\r\n");
                 } else {
                     result = false;
@@ -493,7 +506,7 @@ bool dataSendHandler::send_to_brewstatus()
                 }
             }
             if (attempted)
-                setTargetStatus(TARGET_BREW_STATUS, httpCode != 0 ? httpCodeToSendError(httpCode) : SEND_ERR_CONNECTION_FAILED);
+                setTargetStatus(TARGET_BREW_STATUS, error);
         }
         startTimer(brewStatusTimer, config.brewstatusPushEvery); // Set up subsequent send to Brew Status
         send_lock = false;
@@ -646,11 +659,12 @@ bool dataSendHandler::send_to_influxdb()
                 th.get_weeks_battery(battery_str, sizeof(battery_str));
 
                 // InfluxDB line protocol: measurement,tag1=value1 field1=value1,field2=value2 timestamp
+                // The mac tag keeps Tilts of the same color from overwriting each other's points.
                 char line[256];
                 int lineLen = snprintf(line, sizeof(line),
-                        "tilt,color=%s,device_source=TiltBridge "
+                        "tilt,color=%s,mac=%s,device_source=TiltBridge "
                         "gravity=%s,temperature=%s,temp_units=\"%s\",weeks_on_battery=%s\n",
-                        tilt_color_names[th.m_color],
+                        tilt_color_names[th.m_color], th.m_address.toString().c_str(),
                         gravity, temp, config.tempUnit, battery_str);
 
                 // Append to lineData if there's room

@@ -184,7 +184,7 @@ void loop() {
     if (http_server.mqtt_init_rqd) {
         Log.verbose("Re-initializing MQTT.\r\n");
         http_server.mqtt_init_rqd = false;
-        data_sender.init_mqtt();
+        data_sender.restart_mqtt();
     }
 
     if (http_server.lcd_reinit_rqd) {

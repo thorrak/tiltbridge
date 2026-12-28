@@ -35,7 +35,7 @@
           <p class="mt-0.5 pl-2">
 
             <span>{{  $t('cloud_config.mqtt.about_text_payload') }}:</span><br />
-            <span>{"Color":"color","SG":"#.####","Temp":"##.#","fermunits":"SG","tempunits":"F","timeStamp":##########}</span>
+            <span>{"Color":"color","mac":"##:##:##:##:##:##","uptime_seconds":####,"fermunits":"SG","SG":"#.####","Temp":"##.#","tempunits":"F","WoB":"##"}</span>
           </p>
         </div>
 
@@ -47,7 +47,7 @@
               <template #FieldDescription>{{ $t('cloud_config.mqtt.broker_address_desc') }}</template>
             </TextField>
 
-            <TextField v-model="mqttBrokerPort" placeholder="1883">
+            <TextField v-model="mqttBrokerPort" type="number" min="1" max="65535" required placeholder="1883">
               <template #FieldName>{{ $t('cloud_config.mqtt.broker_port') }}</template>
               <template #FieldDescription>{{ $t('cloud_config.mqtt.broker_port_desc') }}</template>
             </TextField>
@@ -87,7 +87,7 @@
     </div>
   </div>
 
-  <UpdateSuccessfulModal update-successful="update-successful" v-model="alertOpen" />
+  <UpdateSuccessfulModal :update-successful="updateSuccessful" v-model="alertOpen" />
 </template>
 
 <script setup>
@@ -122,7 +122,7 @@ async function submitForm() {
 
   await configStore.updateMQTTConfig(
       mqttBrokerHost.value,
-      mqttBrokerPort.value,
+      Number(mqttBrokerPort.value),
       mqttUsername.value,
       mqttPassword.value,
       mqttTopic.value,

@@ -85,6 +85,10 @@ void dataSendHandler::init_mqtt()
     mqtt_cfg.broker.address.transport = MQTT_TRANSPORT_OVER_TCP;
     mqtt_cfg.credentials.client_id = config.mdnsID;
     mqtt_cfg.session.keepalive = config.mqttPushEvery;
+    // esp-mqtt reconnects by itself after this long. It checks at half-interval
+    // steps, so an attempt can occasionally be half an interval late. Don't also call
+    // esp_mqtt_client_reconnect(), which cancels the wait and retries at once.
+    mqtt_cfg.network.reconnect_timeout_ms = MQTT_RECONNECT_INTERVAL_MS;
     mqtt_cfg.buffer.size = 512;
     mqtt_cfg.buffer.out_size = 512;
 
@@ -117,23 +121,30 @@ void dataSendHandler::init_mqtt()
     Log.verbose("MQTT client started.\r\n");
 }
 
-void dataSendHandler::connect_mqtt()
+// Apply changed settings, and send the current readings as soon as the broker
+// connects. This shares mqttTimer with the regular sends, so whichever send goes
+// out first reschedules the next one and the reading isn't published twice.
+void dataSendHandler::restart_mqtt()
 {
-    // esp-mqtt handles auto-reconnection internally, so this function primarily
-    // ensures the client is initialized and can force a reconnection if needed
-    if (!is_wifi_connected()) {
+    init_mqtt();
+    send_mqtt = false;
+    mqtt_send_pending = true;
+    startTimer(mqttTimer, 5);  // Reports an error if we haven't connected by then
+}
+
+// Name used for a Tilt in topics and Home Assistant IDs. This is just the color
+// unless several Tilts share it, in which case the MAC address is appended.
+static void mqtt_tilt_id(const tiltHydrometer &th, char *out, size_t out_size)
+{
+    const char *color = tilt_color_names[th.m_color];
+    if (!tilt_scanner.color_is_shared(th.m_color)) {
+        strlcpy(out, color, out_size);
         return;
     }
 
-    if (!mqtt_alreadyinit || mqtt_client == nullptr) {
-        // Client not initialized yet, init_mqtt will handle connection
-        return;
-    }
-
-    // Force a reconnection attempt if disconnected
-    if (!mqtt_connected) {
-        esp_mqtt_client_reconnect(mqtt_client);
-    }
+    const uint8_t *mac = th.m_address.getVal();  // Least significant byte first
+    snprintf(out, out_size, "%s_%02x%02x%02x%02x%02x%02x", color,
+             mac[5], mac[4], mac[3], mac[2], mac[1], mac[0]);
 }
 
 
@@ -145,36 +156,41 @@ bool dataSendHandler::send_to_mqtt() {
         return false;
     }
 
-    // esp-mqtt handles connection and reconnection internally via events
-    // We just check the connection status and optionally trigger a reconnect
-    if (!mqtt_connected && mqtt_client != nullptr) {
-        Log.warning("MQTT disconnected. Triggering reconnect attempt.\r\n");
-        connect_mqtt();
-    }
-
-    if (send_mqtt && !send_lock) {
+    // A send that came due while disconnected goes out as soon as the broker
+    // connects, rather than waiting for the next interval.
+    if ((send_mqtt || (mqtt_send_pending && mqtt_connected)) && !send_lock) {
         send_mqtt = false;
         send_lock = true;
 
-        Log.verbose("Publishing available results to MQTT Broker.\r\n");
+        // The MQTT task can change mqtt_connected at any point during this send
+        const bool was_connected = mqtt_connected;
+        if (was_connected) {
+            Log.verbose("Publishing available results to MQTT Broker.\r\n");
 
-        tilt_scanner.drop_expired_tilts();
+            tilt_scanner.drop_expired_tilts();
 
-        for(tiltHydrometer & th : tilt_scanner.m_tilt_devices) {
-            char tilt_topic[50] = {'\0'};
-            snprintf(tilt_topic, 50, "%s/tilt_%s", config.mqttTopic, tilt_color_names[th.m_color]);
+            for(tiltHydrometer & th : tilt_scanner.m_tilt_devices) {
+                char tilt_id[24];
+                char tilt_topic[64];
+                mqtt_tilt_id(th, tilt_id, sizeof(tilt_id));
+                snprintf(tilt_topic, sizeof(tilt_topic), "%s/tilt_%s", config.mqttTopic, tilt_id);
 
-            // Prepare and send each of the four payloads
-            prepare_temperature_payload(&th, tilt_topic);
-            prepare_gravity_payload(&th, tilt_topic);
-            prepare_battery_payload(&th, tilt_topic);
-            prepare_general_payload(&th, tilt_topic);
+                // Prepare and send each of the four payloads
+                prepare_temperature_payload(tilt_id, tilt_topic);
+                prepare_gravity_payload(tilt_id, tilt_topic);
+                prepare_battery_payload(tilt_id, tilt_topic);
+                prepare_general_payload(&th, tilt_topic);
+            }
+        } else {
+            Log.warning("MQTT disconnected. Will send once connected.\r\n");
         }
 
         // Track MQTT status
-        setTargetStatus(TARGET_MQTT, mqtt_connected ? SEND_OK : SEND_ERR_MQTT_DISCONNECTED);
+        mqtt_send_pending = !was_connected || !mqtt_connected;
+        setTargetStatus(TARGET_MQTT, mqtt_send_pending ? SEND_ERR_MQTT_DISCONNECTED : SEND_OK);
 
         data_sender.startTimer(data_sender.mqttTimer, config.mqttPushEvery);
+        send_mqtt = false;  // The old timer period may have expired during this send
         send_lock = false;
     }
 
@@ -183,13 +199,13 @@ bool dataSendHandler::send_to_mqtt() {
 
 
 
-void dataSendHandler::enrich_announcement(const char* topic, const char* tilt_color, JsonDocument& payload) {
+void dataSendHandler::enrich_announcement(const char* topic, const char* tilt_id, JsonDocument& payload) {
     payload["stat_t"] = topic;
     payload["stat_cla"] = "measurement";  // Required for Home Assistant long-term statistics
-    char deviceName[20];
-    snprintf(deviceName, sizeof(deviceName), "Tilt %s", tilt_color);
+    char deviceName[32];
+    snprintf(deviceName, sizeof(deviceName), "Tilt %s", tilt_id);
     payload["dev"]["name"] = deviceName;
-    payload["dev"]["ids"] = tilt_color;
+    payload["dev"]["ids"] = tilt_id;
     payload["dev"]["mdl"] = "Tilt Hydrometer";
     payload["dev"]["mf"] = "Baron Brew Equipment LLC";
     payload["dev"]["sw"] = version();
@@ -215,16 +231,16 @@ void dataSendHandler::enrich_announcement(const char* topic, const char* tilt_co
 }
 
 
-void dataSendHandler::prepare_temperature_payload(tiltHydrometer *th, const char* tilt_topic) {
+void dataSendHandler::prepare_temperature_payload(const char* tilt_id, const char* tilt_topic) {
     //Home Assistant Config Topic for Temperature
-    char m_topic[90];
-    char tilt_sensor_name[35];
-    char uniq_id[50];
+    char m_topic[128];
+    char tilt_sensor_name[48];
+    char uniq_id[80];
     char unit[10] = "\u00b0"; // Unicode for degree symbol
     JsonDocument payload;
 
     // Construct the MQTT topic string for temperature
-    sprintf(m_topic, "homeassistant/sensor/%s_tilt_%s/temperature/config", config.mqttTopic, tilt_color_names[th->m_color]);
+    snprintf(m_topic, sizeof(m_topic), "homeassistant/sensor/%s_tilt_%s/temperature/config", config.mqttTopic, tilt_id);
 
     // Set up payload fields
     strcat(unit, config.tempUnit); // Append temperature unit after degree symbol
@@ -233,95 +249,96 @@ void dataSendHandler::prepare_temperature_payload(tiltHydrometer *th, const char
     payload["ic"] = "mdi:thermometer-lines";
     
     // Construct sensor name
-    snprintf(tilt_sensor_name, sizeof(tilt_sensor_name), "Tilt Temperature - %s", tilt_color_names[th->m_color]);
+    snprintf(tilt_sensor_name, sizeof(tilt_sensor_name), "Tilt Temperature - %s", tilt_id);
     payload["name"] = tilt_sensor_name;
 
     // Value template
     payload["val_tpl"] = "{{value_json.Temp}}";
 
     // Unique ID
-    snprintf(uniq_id, sizeof(uniq_id), "%s_tilt_%s_temp", config.mdnsID, tilt_color_names[th->m_color]);
+    snprintf(uniq_id, sizeof(uniq_id), "%s_tilt_%s_temp", config.mdnsID, tilt_id);
     payload["uniq_id"] = uniq_id;
 
-    enrich_announcement(tilt_topic, tilt_color_names[th->m_color], payload);
+    enrich_announcement(tilt_topic, tilt_id, payload);
     // Serialize and publish
     publish_to_mqtt(m_topic, payload, true); // Retain flag set to true
 }
 
 
-void dataSendHandler::prepare_gravity_payload(tiltHydrometer *th, const char* tilt_topic) {
+void dataSendHandler::prepare_gravity_payload(const char* tilt_id, const char* tilt_topic) {
     //Home Assistant Config Topic for Sp Gravity
-    char m_topic[90];
-    char tilt_sensor_name[35];
-    char uniq_id[50];
+    char m_topic[128];
+    char tilt_sensor_name[48];
+    char uniq_id[80];
     JsonDocument payload;
 
     // Construct the MQTT topic string for specific gravity
-    sprintf(m_topic, "homeassistant/sensor/%s_tilt_%sG/sp_gravity/config", config.mqttTopic, tilt_color_names[th->m_color]);
+    snprintf(m_topic, sizeof(m_topic), "homeassistant/sensor/%s_tilt_%sG/sp_gravity/config", config.mqttTopic, tilt_id);
 
     // Set up payload fields
     payload["unit_of_meas"] = "SG";
     payload["ic"] = "mdi:trending-down";
     
     // Construct sensor name
-    snprintf(tilt_sensor_name, sizeof(tilt_sensor_name), "Tilt Specific Gravity - %s", tilt_color_names[th->m_color]);
+    snprintf(tilt_sensor_name, sizeof(tilt_sensor_name), "Tilt Specific Gravity - %s", tilt_id);
     payload["name"] = tilt_sensor_name;
 
     // Value template
     payload["val_tpl"] = "{{value_json.SG}}";
 
     // Unique ID
-    snprintf(uniq_id, sizeof(uniq_id), "%s_tilt_%s_gravity", config.mdnsID, tilt_color_names[th->m_color]);
+    snprintf(uniq_id, sizeof(uniq_id), "%s_tilt_%s_gravity", config.mdnsID, tilt_id);
     payload["uniq_id"] = uniq_id;
 
-    enrich_announcement(tilt_topic, tilt_color_names[th->m_color], payload);
+    enrich_announcement(tilt_topic, tilt_id, payload);
     // Serialize and publish
     publish_to_mqtt(m_topic, payload, true); // Retain flag set to true
 }
 
-void dataSendHandler::prepare_battery_payload(tiltHydrometer *th, const char* tilt_topic) {
+void dataSendHandler::prepare_battery_payload(const char* tilt_id, const char* tilt_topic) {
     //Home Assistant Config Topic for Weeks On Battery
-    char m_topic[90];
-    char tilt_sensor_name[35];
-    char uniq_id[50];
+    char m_topic[128];
+    char tilt_sensor_name[48];
+    char uniq_id[80];
     JsonDocument payload;
 
     // Construct the MQTT topic string for weeks on battery
-    sprintf(m_topic, "homeassistant/sensor/%s_tilt_%sWoB/weeks_on_battery/config", config.mqttTopic, tilt_color_names[th->m_color]);
+    snprintf(m_topic, sizeof(m_topic), "homeassistant/sensor/%s_tilt_%sWoB/weeks_on_battery/config", config.mqttTopic, tilt_id);
 
     // Set up payload fields
     payload["unit_of_meas"] = "weeks";
     payload["ic"] = "mdi:battery";
     
     // Construct sensor name
-    snprintf(tilt_sensor_name, sizeof(tilt_sensor_name), "Tilt Weeks On Battery - %s", tilt_color_names[th->m_color]);
+    snprintf(tilt_sensor_name, sizeof(tilt_sensor_name), "Tilt Weeks On Battery - %s", tilt_id);
     payload["name"] = tilt_sensor_name;
 
     // Value template
     payload["val_tpl"] = "{{value_json.WoB}}";
 
     // Unique ID
-    snprintf(uniq_id, sizeof(uniq_id), "%s_tilt_%s_battery", config.mdnsID, tilt_color_names[th->m_color]);
+    snprintf(uniq_id, sizeof(uniq_id), "%s_tilt_%s_battery", config.mdnsID, tilt_id);
     payload["uniq_id"] = uniq_id;
 
-    enrich_announcement(tilt_topic, tilt_color_names[th->m_color], payload);
+    enrich_announcement(tilt_topic, tilt_id, payload);
     // Serialize and publish
     publish_to_mqtt(m_topic, payload, true); // Retain flag set to true
 }
 
 void dataSendHandler::prepare_general_payload(tiltHydrometer *th, const char* tilt_topic) {
     //General payload with sensor data
-    char m_topic[90];
+    char m_topic[128];
     char gravity[10];
     char temp[6];
     char battery_str[4]; // large enough for 0-255 and the null terminator
     JsonDocument payload;
 
     // Construct the MQTT topic string for general sensor data
-    strcpy(m_topic, tilt_topic);
+    strlcpy(m_topic, tilt_topic, sizeof(m_topic));
 
     // Populate payload with sensor data
     payload["Color"] = tilt_color_names[th->m_color];
+    payload["mac"] = th->m_address.toString();
     payload["uptime_seconds"] = esp_timer_get_time() / 1000000;
     payload["fermunits"] = "SG";
     th->cal_smooth_gravity_str(gravity, sizeof(gravity));
@@ -342,13 +359,8 @@ bool dataSendHandler::publish_to_mqtt(const char* topic, JsonDocument& payload, 
     serializeJson(payload, payload_string);
 
     if (!mqtt_connected || mqtt_client == nullptr) {
-        Log.warning("MQTT disconnected. Attempting to reconnect to MQTT Broker\r\n");
-        connect_mqtt();
-        // If still not connected, we can't publish
-        if (!mqtt_connected) {
-            Log.error("Failed to publish to MQTT - not connected\r\n");
-            return false;
-        }
+        Log.error("Failed to publish to MQTT - not connected\r\n");
+        return false;
     }
 
     // esp_mqtt_client_publish returns message_id on success (>=0), -1 on failure

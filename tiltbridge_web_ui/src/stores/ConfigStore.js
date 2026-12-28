@@ -297,7 +297,8 @@ export const useConfigStore = defineStore("ConfigStore", () => {
                 configUpdateError.value = true;
             }
         } catch (error) {
-            await clearConfig();
+            // Keep the loaded config. Clearing it removes the form from the page,
+            // along with the pop-up that reports this error.
             configUpdateError.value = true;
         }
     }

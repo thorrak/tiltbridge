@@ -51,7 +51,7 @@
     </div>
   </div>
 
-  <UpdateSuccessfulModal update-successful="update-successful" v-model="alertOpen" />
+  <UpdateSuccessfulModal :update-successful="updateSuccessful" v-model="alertOpen" />
 </template>
 
 <script setup>

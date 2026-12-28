@@ -215,10 +215,21 @@ tiltHydrometer* tiltScanner::get_or_create_tilt(const NimBLEAddress devAddress, 
         return found_th;
 
     // No matching device was found
+    for(tiltHydrometer & th : m_tilt_devices) {
+        if(th.m_color == color && !th.expired())
+            m_shared_colors |= 1 << color;
+    }
+
     tiltHydrometer newTilt(devAddress, color);
     m_tilt_devices.push_front(newTilt);
 
     return get_tilt(devAddress, color);  // We specifically want to access the object as referenced in the list
+}
+
+
+void tiltScanner::clear_tilts() {
+    m_tilt_devices.clear();
+    m_shared_colors = 0;
 }
 
 

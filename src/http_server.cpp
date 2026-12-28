@@ -48,7 +48,6 @@ static TimerHandle_t sendNowUserTargetTimer = nullptr;
 static TimerHandle_t sendNowGrainfatherTimer = nullptr;
 static TimerHandle_t sendNowBrewStatusTimer = nullptr;
 static TimerHandle_t sendNowTaplistioTimer = nullptr;
-static TimerHandle_t sendNowMqttTimer = nullptr;
 static TimerHandle_t sendNowInfluxdbTimer = nullptr;
 
 // Timer callbacks for send-now triggers
@@ -61,7 +60,6 @@ static void sendNowUserTargetCallback(TimerHandle_t xTimer) { data_sender.send_u
 static void sendNowGrainfatherCallback(TimerHandle_t xTimer) { data_sender.send_grainfather = true; }
 static void sendNowBrewStatusCallback(TimerHandle_t xTimer) { data_sender.send_brewStatus = true; }
 static void sendNowTaplistioCallback(TimerHandle_t xTimer) { data_sender.send_taplistio = true; }
-static void sendNowMqttCallback(TimerHandle_t xTimer) { data_sender.send_mqtt = true; }
 static void sendNowInfluxdbCallback(TimerHandle_t xTimer) { data_sender.send_influxdb = true; }
 
 // Helper to start a send-now timer (creates if needed, then starts)
@@ -257,7 +255,7 @@ static bool processTiltBridgeSettingsJson(const JsonDocument& json, bool trigger
     if(json["combineTilts"].is<bool>()) {
         if(config.combineTilts != json["combineTilts"].as<bool>()) {
             config.combineTilts = json["combineTilts"];
-            tilt_scanner.m_tilt_devices.clear();
+            tilt_scanner.clear_tilts();
             Log.notice("Settings update, [combineTilts]:(%s) applied. Tilt list cleared.\r\n",
                        config.combineTilts ? "True" : "False");
         }
@@ -539,8 +537,7 @@ static bool processMqttSettings(const JsonDocument& json, bool triggerUpstreamUp
         Log.error("Error: Unable to save MQTT configuration data.\r\n");
         failCount++;
     } else {
-        http_server.mqtt_init_rqd = true;
-        startSendNowTimer(sendNowMqttTimer, "SendMQTT", sendNowMqttCallback, 5);
+        http_server.mqtt_init_rqd = true;  // Also schedules a send with the new settings
     }
 
     return failCount == 0;

@@ -75,6 +75,8 @@ struct SendTargetStatus {
 #define INFLUXDB_MIN_URL_LENGTH 12
 #define INFLUXDB_DATA_SIZE 2048
 
+#define MQTT_RECONNECT_INTERVAL_MS (10 * 1000)  // Wait between attempts to reach the MQTT broker
+
 // This is me being lazy and simplifying the reuse of code. The formats for Brewer's
 // Friend and Brewfather are basically the same so I'm combining them together
 // in one function. I'm being even lazier by adding a user defined "send target"
@@ -89,6 +91,7 @@ public:
     dataSendHandler();
     void init();
     void init_mqtt();
+    void restart_mqtt();
     void process();
 
     bool send_to_google();
@@ -144,18 +147,18 @@ private:
     esp_mqtt_client_handle_t mqtt_client = nullptr;
     bool mqtt_alreadyinit = false;
     bool mqtt_connected = false;
+    bool mqtt_send_pending = false;  // Send as soon as the broker connects
 
     static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data);
 
-    void connect_mqtt();
     bool publish_to_mqtt(const char* topic, JsonDocument& payload, bool retain);
 
 
-    void prepare_temperature_payload(tiltHydrometer *th, const char* tilt_topic);
-    void prepare_gravity_payload(tiltHydrometer *th, const char* tilt_topic);
-    void prepare_battery_payload(tiltHydrometer *th, const char* tilt_topic);
+    void prepare_temperature_payload(const char* tilt_id, const char* tilt_topic);
+    void prepare_gravity_payload(const char* tilt_id, const char* tilt_topic);
+    void prepare_battery_payload(const char* tilt_id, const char* tilt_topic);
     void prepare_general_payload(tiltHydrometer *th, const char* tilt_topic);
-    void enrich_announcement(const char* topic, const char* tilt_color, JsonDocument& payload);
+    void enrich_announcement(const char* topic, const char* tilt_id, JsonDocument& payload);
 
 };
 

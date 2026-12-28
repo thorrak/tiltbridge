@@ -39,10 +39,17 @@ public:
     tiltHydrometer* get_or_create_tilt(const NimBLEAddress devAddress, uint8_t color);
 
     void drop_expired_tilts();
+    void clear_tilts();
+
+    // True once two Tilts of this color have been active at the same time. Stays
+    // true until restart (or clear_tilts) so that a Tilt's published identity
+    // doesn't change whenever the other one drops out.
+    bool color_is_shared(uint8_t color) const { return m_shared_colors & (1 << color); }
 
 private:
     ScanCallbacks *callbacks;
     bool shouldRun;
+    uint8_t m_shared_colors = 0;  // Bitmask by color number
 };
 
 extern tiltScanner tilt_scanner;

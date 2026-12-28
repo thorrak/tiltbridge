@@ -371,3 +371,7 @@ TiltBridge is designed to allow for data to be pushed to Home Assistant via MQTT
 #. In http://tiltbridge.local/ , configure IP of MQTT broker, user and password details. Configure MQTT Topic to be `tiltbridge`,
    which will result inthe MQTT topic(s)0 of `tiltbridge/tilt_$colour` for your Tilt device(s)
 #. TiltBridge will now be auto-discovered and can be automatically configured in Home Assistant
+
+If TiltBridge sees more than one Tilt of the same color, it adds each Tilt's MAC address to its topic and Home Assistant
+device (for example `tiltbridge/tilt_Green_a1b2c3d4e5f6`) so that their readings stay separate. If the extra devices are
+Tilt repeaters rather than separate Tilts, enable "Combine Tilts of the same color" in the TiltBridge settings instead.

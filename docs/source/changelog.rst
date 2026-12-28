@@ -22,6 +22,14 @@ v2.0.0 - Unreleased - New UI & Fermentrack 2 Support
 - Change MQTT Payload (renames `timeStamp` to `uptime_seconds`, and updates HAST autodiscovery messages)
 - Add (and display) error tracking for send target HTTP requests
 - Add optional support for combining Tilt devices by color
+- Publish Tilts that share a color to separate MQTT topics (``tilt_$colour_$mac``) when they are not being combined, and
+  add ``mac`` to the MQTT payload and as an InfluxDB tag
+- Wait at least 10 seconds between MQTT connection attempts, and send any overdue reading as soon as the broker connects
+- Fix saving an edited MQTT broker port from the web UI
+- Show an error in the web UI when saving settings fails, instead of always reporting success
+- Fix truncated Home Assistant unique IDs when using a long mDNS ID
+- Fix ``last_attempt_at`` in ``/api/errors/`` wrapping every minute
+- Report a send target error if any Tilt fails to send, rather than only the last one
 - Send temperatures to Brewfather, Brewer's Friend, and User Target in the configured temperature unit (previously always
   Fahrenheit). User Target receivers must check ``temp_unit`` rather than assuming Fahrenheit.
 
