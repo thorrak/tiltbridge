@@ -10,15 +10,21 @@
 #include "wifi_setup.h"  // For WEB_SERVER_PORT
 #include "mdns_setup.h"
 #include "version.h"
+#include "getGuid.h"
 
 static void registerMdnsServices() {
     mdns_service_add(NULL, "_http", "_tcp", WEB_SERVER_PORT, NULL, 0);
+
+    // Lets clients recognize this device after its name or IP address changes
+    char guid[17];
+    getGuid(guid);
 
     mdns_txt_item_t tiltbridge_txt[] = {
         {(char *)"build",    (char *)build()},
         {(char *)"branch",   (char *)branch()},
         {(char *)"version",  (char *)version()},
         {(char *)"hardware", (char *)hardware()},
+        {(char *)"guid",     guid},
     };
     mdns_service_add(NULL, "_tiltbridge", "_tcp", WEB_SERVER_PORT,
                      tiltbridge_txt,

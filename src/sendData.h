@@ -76,6 +76,8 @@ struct SendTargetStatus {
 #define INFLUXDB_DATA_SIZE 2048
 
 #define MQTT_RECONNECT_INTERVAL_MS (10 * 1000)  // Wait between attempts to reach the MQTT broker
+#define MQTT_MAX_KEEPALIVE 60          // Seconds. The broker reports us offline after 1.5x the keepalive
+#define MQTT_MIN_EXPIRE_AFTER (5 * 60) // Seconds. Sends to other targets can hold up MQTT sends for a while
 
 // This is me being lazy and simplifying the reuse of code. The formats for Brewer's
 // Friend and Brewfather are basically the same so I'm combining them together
@@ -148,12 +150,14 @@ private:
     bool mqtt_alreadyinit = false;
     bool mqtt_connected = false;
     bool mqtt_send_pending = false;  // Send as soon as the broker connects
+    char mqtt_status_topic[80] = ""; // Reads "online" or "offline" (the latter also being our last will)
 
     static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data);
 
     bool publish_to_mqtt(const char* topic, JsonDocument& payload, bool retain);
 
 
+    void prepare_bridge_payload();
     void prepare_temperature_payload(const char* tilt_id, const char* tilt_topic);
     void prepare_gravity_payload(const char* tilt_id, const char* tilt_topic);
     void prepare_battery_payload(const char* tilt_id, const char* tilt_topic);

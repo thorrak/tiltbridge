@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <esp_timer.h>
+#include <NimBLEDevice.h>
 #include <thorlog.h>
 #include "tiltHydrometer.h"
 #include "jsonconfig.h"
@@ -260,6 +261,19 @@ void tiltHydrometer::grav_to_str(uint16_t grav, char* output, size_t output_size
     snprintf(output, output_size, "%.4f", converted_value);
 }
 
+void tiltHydrometer::id_str(char* output, size_t output_size) const {
+    // Combined Tilts use this TiltBridge's own address. Leave it out, so that their
+    // IDs stay the same if the TiltBridge is replaced.
+    if (m_address == NimBLEDevice::getAddress()) {
+        strlcpy(output, tilt_color_names[m_color], output_size);
+        return;
+    }
+
+    const uint8_t *mac = m_address.getVal();  // Least significant byte first
+    snprintf(output, output_size, "%s_%02x%02x%02x%02x%02x%02x", tilt_color_names[m_color],
+             mac[5], mac[4], mac[3], mac[2], mac[1], mac[0]);
+}
+
 // legacy_keys refers to whether or not we need to send the legacy Fermentrack key format. This is deprecated, and will be removed in a future version
 JsonDocument tiltHydrometer::to_json(bool legacy_keys=false) {
     JsonDocument j;
@@ -280,6 +294,9 @@ JsonDocument tiltHydrometer::to_json(bool legacy_keys=false) {
     if(legacy_keys) {
         j["gravity"] = uncal_smooth_gravity_string;
     } else {
+        char id[TILT_ID_SIZE];
+        id_str(id, sizeof(id));
+        j["id"] = id;
         j["uncalibratedGravity"] = uncal_smooth_gravity_string;
         j["calibratedGravity"] = cal_smooth_gravity_string;
         j["latestGravity"] = latest_gravity_string;

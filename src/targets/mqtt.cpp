@@ -22,6 +22,7 @@ void dataSendHandler::mqtt_event_handler(void *handler_args, esp_event_base_t ba
         case MQTT_EVENT_CONNECTED:
             Log.notice("MQTT connected to broker.\r\n");
             self->mqtt_connected = true;
+            esp_mqtt_client_publish(event->client, self->mqtt_status_topic, "online", 0, 1, 1);
             break;
         case MQTT_EVENT_DISCONNECTED:
             Log.warning("MQTT disconnected from broker.\r\n");
@@ -48,6 +49,9 @@ void dataSendHandler::init_mqtt()
     // If already initialized, stop and destroy the existing client
     if (mqtt_alreadyinit && mqtt_client != nullptr) {
         Log.verbose("MQTT already initialized. Stopping client.\r\n");
+        // The broker discards our last will when we disconnect cleanly
+        if (mqtt_connected)
+            esp_mqtt_client_publish(mqtt_client, mqtt_status_topic, "offline", 0, 0, 1);
         esp_mqtt_client_stop(mqtt_client);
         esp_mqtt_client_destroy(mqtt_client);
         mqtt_client = nullptr;
@@ -84,7 +88,15 @@ void dataSendHandler::init_mqtt()
     mqtt_cfg.broker.address.port = config.mqttBrokerPort;
     mqtt_cfg.broker.address.transport = MQTT_TRANSPORT_OVER_TCP;
     mqtt_cfg.credentials.client_id = config.mdnsID;
-    mqtt_cfg.session.keepalive = config.mqttPushEvery;
+    mqtt_cfg.session.keepalive = config.mqttPushEvery < MQTT_MAX_KEEPALIVE ? config.mqttPushEvery : MQTT_MAX_KEEPALIVE;
+
+    // Includes the mDNS ID so that TiltBridges sharing a base topic don't mark each other offline
+    snprintf(mqtt_status_topic, sizeof(mqtt_status_topic), "%s/%s/status", config.mqttTopic, config.mdnsID);
+    mqtt_cfg.session.last_will.topic = mqtt_status_topic;
+    mqtt_cfg.session.last_will.msg = "offline";
+    mqtt_cfg.session.last_will.qos = 1;
+    mqtt_cfg.session.last_will.retain = 1;
+
     // esp-mqtt reconnects by itself after this long. It checks at half-interval
     // steps, so an attempt can occasionally be half an interval late. Don't also call
     // esp_mqtt_client_reconnect(), which cancels the wait and retries at once.
@@ -136,15 +148,10 @@ void dataSendHandler::restart_mqtt()
 // unless several Tilts share it, in which case the MAC address is appended.
 static void mqtt_tilt_id(const tiltHydrometer &th, char *out, size_t out_size)
 {
-    const char *color = tilt_color_names[th.m_color];
-    if (!tilt_scanner.color_is_shared(th.m_color)) {
-        strlcpy(out, color, out_size);
-        return;
-    }
-
-    const uint8_t *mac = th.m_address.getVal();  // Least significant byte first
-    snprintf(out, out_size, "%s_%02x%02x%02x%02x%02x%02x", color,
-             mac[5], mac[4], mac[3], mac[2], mac[1], mac[0]);
+    if (tilt_scanner.color_is_shared(th.m_color))
+        th.id_str(out, out_size);
+    else
+        strlcpy(out, tilt_color_names[th.m_color], out_size);
 }
 
 
@@ -167,10 +174,10 @@ bool dataSendHandler::send_to_mqtt() {
         if (was_connected) {
             Log.verbose("Publishing available results to MQTT Broker.\r\n");
 
-            tilt_scanner.drop_expired_tilts();
+            prepare_bridge_payload();
 
-            for(tiltHydrometer & th : tilt_scanner.m_tilt_devices) {
-                char tilt_id[24];
+            for(tiltHydrometer & th : tilt_scanner.active_tilts()) {
+                char tilt_id[TILT_ID_SIZE];
                 char tilt_topic[64];
                 mqtt_tilt_id(th, tilt_id, sizeof(tilt_id));
                 snprintf(tilt_topic, sizeof(tilt_topic), "%s/tilt_%s", config.mqttTopic, tilt_id);
@@ -199,35 +206,80 @@ bool dataSendHandler::send_to_mqtt() {
 
 
 
+static void set_configuration_url(JsonDocument& payload) {
+    char ip[16] = "";
+    char url[25];
+    get_local_ip(ip, sizeof(ip));
+    snprintf(url, sizeof(url), "http://%s/", ip);
+    payload["dev"]["cu"] = url;
+}
+
+// Home Assistant device ID for this TiltBridge, which is the parent of its Tilts.
+// Like the entity IDs, this uses the mDNS ID so that a replacement TiltBridge can
+// take over from the original.
+static void bridge_device_id(char *out, size_t out_size) {
+    snprintf(out, out_size, "%s_bridge", config.mdnsID);
+}
+
+
 void dataSendHandler::enrich_announcement(const char* topic, const char* tilt_id, JsonDocument& payload) {
     payload["stat_t"] = topic;
     payload["stat_cla"] = "measurement";  // Required for Home Assistant long-term statistics
     char deviceName[32];
     snprintf(deviceName, sizeof(deviceName), "Tilt %s", tilt_id);
     payload["dev"]["name"] = deviceName;
-    payload["dev"]["ids"] = tilt_id;
+    char device_id[64];
+    snprintf(device_id, sizeof(device_id), "%s_tilt_%s", config.mdnsID, tilt_id);
+    payload["dev"]["ids"] = device_id;
+    char bridge_id[48];
+    bridge_device_id(bridge_id, sizeof(bridge_id));
+    payload["dev"]["via_device"] = bridge_id;
     payload["dev"]["mdl"] = "Tilt Hydrometer";
     payload["dev"]["mf"] = "Baron Brew Equipment LLC";
     payload["dev"]["sw"] = version();
     payload["dev"]["sa"] = "Brewery";  // Suggested Area
 
-    char ip_address_url[25] = "http://";
-    {
-        char ip[16];
-        get_local_ip(ip, sizeof(ip));
-        strncat(ip_address_url, ip, 16);
-        strcat(ip_address_url, "/");
-    }
-
-
-    payload["dev"]["cu"] = ip_address_url;
+    set_configuration_url(payload);
     // model and hw_version could be added, but it would require the Tilt object to determine Tilt vs. Tilt Pro
 
 
     payload["json_attr_t"] = topic;
     payload["json_attr_tpl"] = "{ \"Uptime\": \"{{ value_json.uptime_seconds }}\" }\n";
 
+    // Mark the sensors unavailable when we go offline, or when we stop hearing from the Tilt
+    payload["avty_t"] = mqtt_status_topic;
+    const uint32_t expire_after = config.mqttPushEvery * 3;
+    payload["exp_aft"] = expire_after > MQTT_MIN_EXPIRE_AFTER ? expire_after : MQTT_MIN_EXPIRE_AFTER;
+}
 
+
+// Announce the TiltBridge itself. Its only entity is the connection status.
+void dataSendHandler::prepare_bridge_payload() {
+    char m_topic[128];
+    char uniq_id[48];
+    char device_id[48];
+    JsonDocument payload;
+
+    snprintf(m_topic, sizeof(m_topic), "homeassistant/binary_sensor/%s_%s/status/config", config.mqttTopic, config.mdnsID);
+
+    payload["name"] = "Status";
+    payload["dev_cla"] = "connectivity";
+    payload["ent_cat"] = "diagnostic";
+    payload["stat_t"] = mqtt_status_topic;
+    payload["pl_on"] = "online";
+    payload["pl_off"] = "offline";
+    snprintf(uniq_id, sizeof(uniq_id), "%s_status", config.mdnsID);
+    payload["uniq_id"] = uniq_id;
+
+    bridge_device_id(device_id, sizeof(device_id));
+    payload["dev"]["ids"] = device_id;
+    payload["dev"]["name"] = config.mdnsID;
+    payload["dev"]["mdl"] = "TiltBridge";
+    payload["dev"]["hw"] = hardware();
+    payload["dev"]["sw"] = version();
+    set_configuration_url(payload);
+
+    publish_to_mqtt(m_topic, payload, true);
 }
 
 
@@ -355,17 +407,20 @@ void dataSendHandler::prepare_general_payload(tiltHydrometer *th, const char* ti
 
 
 bool dataSendHandler::publish_to_mqtt(const char* topic, JsonDocument& payload, bool retain) {
-    char payload_string[768];  // Discovery payloads can exceed 512 bytes with long topic/mDNS names
-    serializeJson(payload, payload_string);
-
     if (!mqtt_connected || mqtt_client == nullptr) {
         Log.error("Failed to publish to MQTT - not connected\r\n");
         return false;
     }
 
+    HeapBuffer payload_string = json_to_heap(payload);
+    if (!payload_string) {
+        Log.error("Failed to publish to MQTT - out of memory\r\n");
+        return false;
+    }
+
     // esp_mqtt_client_publish returns message_id on success (>=0), -1 on failure
     // Parameters: client, topic, data, len (0 = use strlen), qos (0), retain (0 or 1)
-    int msg_id = esp_mqtt_client_publish(mqtt_client, topic, payload_string, 0, 0, retain ? 1 : 0);
+    int msg_id = esp_mqtt_client_publish(mqtt_client, topic, payload_string.get(), 0, 0, retain ? 1 : 0);
     bool result = (msg_id >= 0);
     if (result) {
         Log.verbose("Published to MQTT (msg_id=%d)\r\n", msg_id);

@@ -13,6 +13,7 @@
 #include "resetreasons.h"
 #include "uptime.h"
 #include "version.h"
+#include "getGuid.h"
 #include "jsonconfig.h"
 #include "tilt/tiltScanner.h"
 #include "sendData.h"
@@ -93,6 +94,10 @@ static void this_version(JsonDocument &doc) {
     doc["branch"] = branch();
     doc["build"] = build();
     doc["hardware"] = hardware();
+
+    char guid[17];
+    getGuid(guid);
+    doc["guid"] = guid;
 }
 
 static void uptime_json(JsonDocument &doc) {

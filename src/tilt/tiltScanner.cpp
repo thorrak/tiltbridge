@@ -145,6 +145,10 @@ uint8_t tiltScanner::load_tilt_from_advert_hex(const NimBLEAdvertisedDevice* adv
     uint16_t gravity = std::strtoul(grav_arr, nullptr, 16);
     uint8_t tx_pwr = std::strtoul(tx_pwr_arr, nullptr, 16);
 
+    // Read combineTilts with the lock held, so that a Tilt can't be added under its
+    // old address after a settings change has cleared the list.
+    std::lock_guard<std::mutex> lock(m_tilts_mutex);
+
     // When combineTilts is enabled, use the TiltBridge's own MAC address instead of
     // the advertised device's MAC. This causes all Tilts of the same color (including
     // those re-broadcast by BLE repeaters with different MACs) to be merged into one.
@@ -163,12 +167,10 @@ uint8_t tiltScanner::load_tilt_from_advert_hex(const NimBLEAdvertisedDevice* adv
 
 JsonDocument tiltScanner::tilt_to_json()
 {
-    tilt_scanner.drop_expired_tilts();
-    
     JsonDocument doc;
     JsonArray array = doc.to<JsonArray>();
 
-    for(tiltHydrometer & th : m_tilt_devices) {
+    for(tiltHydrometer & th : active_tilts()) {
         array.add(th.to_json(false));
     }
 
@@ -181,9 +183,7 @@ void tiltScanner::tilt_to_json_legacy(JsonDocument &doc)
     // This is only used for sending to Legacy Fermentrack
     // The main difference is that we don't return an array, but instead return a dict with the tilt color as the key
     // This is deprecated, and will be removed in the future.
-    tilt_scanner.drop_expired_tilts();
-
-    for(tiltHydrometer & th : m_tilt_devices) {
+    for(tiltHydrometer & th : active_tilts()) {
         // tilt_data[0] = {'\0'};
         // The other difference is that we send a "gravity" key in the JSON which contains the uncalibrated, smoothed gravity value
         JsonDocument tilt_data = th.to_json(true);
@@ -193,6 +193,7 @@ void tiltScanner::tilt_to_json_legacy(JsonDocument &doc)
 
 
 std::size_t tiltScanner::tilt_count() {
+    std::lock_guard<std::mutex> lock(m_tilts_mutex);
     return m_tilt_devices.size();
 }
 
@@ -228,8 +229,22 @@ tiltHydrometer* tiltScanner::get_or_create_tilt(const NimBLEAddress devAddress, 
 
 
 void tiltScanner::clear_tilts() {
+    std::lock_guard<std::mutex> lock(m_tilts_mutex);
     m_tilt_devices.clear();
     m_shared_colors = 0;
+}
+
+
+std::vector<tiltHydrometer> tiltScanner::active_tilts() {
+    std::lock_guard<std::mutex> lock(m_tilts_mutex);
+    drop_expired_tilts();
+    return {m_tilt_devices.begin(), m_tilt_devices.end()};
+}
+
+
+bool tiltScanner::color_is_shared(uint8_t color) {
+    std::lock_guard<std::mutex> lock(m_tilts_mutex);
+    return m_shared_colors & (1 << color);
 }
 
 

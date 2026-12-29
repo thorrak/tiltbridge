@@ -28,6 +28,15 @@ v2.0.0 - Unreleased - New UI & Fermentrack 2 Support
 - Fix saving an edited MQTT broker port from the web UI
 - Show an error in the web UI when saving settings fails, instead of always reporting success
 - Fix truncated Home Assistant unique IDs when using a long mDNS ID
+- Mark Home Assistant sensors unavailable when TiltBridge goes offline or stops hearing from a Tilt, rather than showing
+  the last reading indefinitely
+- Add TiltBridge to Home Assistant as a device with a connection status, and show its Tilts as connected through it
+- Include the mDNS ID in Home Assistant device IDs, so that Tilts of the same color on different TiltBridges are no longer
+  merged into one device
+- Add ``guid`` to ``/api/version/`` and the mDNS record, and a stable ``id`` for each Tilt to ``/api/json/``
+- Support the new `Home Assistant integration <https://github.com/thorrak/ha-tiltbridge>`_, which reads from
+  TiltBridge directly, without MQTT
+- Fix a potential crash when a Tilt was added or removed while its readings were being sent or displayed
 - Fix ``last_attempt_at`` in ``/api/errors/`` wrapping every minute
 - Report a send target error if any Tilt fails to send, rather than only the last one
 - Send temperatures to Brewfather, Brewer's Friend, and User Target in the configured temperature unit (previously always
